@@ -201,6 +201,8 @@ struct HostableGame : FakeGame {
     Put(0x2c456b8, static_cast<void*>(multiplayer));
     Commit(0x2c82000);
     Put(0x2c82688, uint64_t{1});
+    PutAt(player + 0x40, uint8_t{1});  // a player the game accepts
+    PutAt(player + 0x30, uint64_t{5});
     PutAt(manager + 0x4c, 1);
     PutAt(manager + 0xcf0, static_cast<void*>(player));
     PutAt(manager + 0xcf8, static_cast<void*>(sessions.data()));

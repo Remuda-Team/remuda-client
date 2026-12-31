@@ -20,7 +20,7 @@ const GameView kReady{true, true, true, &player, true, &player, true, true};
 struct HostCall {
   void* player;
   int slot;
-  bool attributesAreZero;
+  bool attributesAreEmpty;
   int totalSlots;
   int privateSlots;
   bool lan;
@@ -32,8 +32,11 @@ uint64_t hostResult;
 uint64_t GameHostSession(void* who, const int8_t* slot, const void* attributes, int totalSlots,
                          int privateSlots, bool lan, bool flag) {
   const auto* bytes = static_cast<const uint8_t*>(attributes);
-  hostCalls.push_back({who, *slot, std::all_of(bytes, bytes + 80, [](uint8_t b) { return b == 0; }),
-                       totalSlots, privateSlots, lan, flag});
+  // Empty, the way the game itself writes it. All zeros is not empty: the game refuses that, does
+  // not notice, and crashes a moment later.
+  const bool empty = std::all_of(bytes, bytes + 8, [](uint8_t b) { return b == 0xff; }) &&
+                     std::all_of(bytes + 8, bytes + 80, [](uint8_t b) { return b == 0; });
+  hostCalls.push_back({who, *slot, empty, totalSlots, privateSlots, lan, flag});
   return hostResult;
 }
 // Stands in for the game's own start of its multiplayer system.
@@ -66,6 +69,7 @@ struct GameMemory {
     Put(holder, 0x2938, 1);  // the second player in the list is in use
     Put(image, 0x2c456b8, multiplayer.data());
     SetMultiplayer(true, true);
+    SetIdentity(1, 5, 0);
   }
   template <typename T>
   static void Put(std::vector<uint8_t>& block, size_t at, T value) {
@@ -74,6 +78,12 @@ struct GameMemory {
   void SetMultiplayer(bool started, bool objects) {
     Put(multiplayer, 0x1634, uint8_t{started});
     Put(image, 0x2c82688, uint64_t{objects});
+  }
+  // The player's kind of account, and the two places its number can be in.
+  void SetIdentity(uint8_t type, uint64_t longNumber, uint32_t shortNumber) {
+    Put(players, 0x7a0 + 0x40, type);
+    Put(players, 0x7a0 + 0x30, longNumber);
+    Put(players, 0x7a0 + 0x38, shortNumber);
   }
   void* Player() { return players.data() + 0x7a0; }
 };
@@ -150,6 +160,29 @@ TEST_CASE("the game's memory is read correctly") {
   GameMemory::Put(game.image, 0x2c45620, uint64_t{0});
   check(false, false, false, nullptr, false);
   CHECK_FALSE(ReadGameView({}).manager);
+}
+
+TEST_CASE("a player the game would refuse counts as no player") {
+  GameMemory game;
+  const auto found = [&] { return ReadGameView(game.image).player == game.Player(); };
+  CHECK(found());
+  game.SetIdentity(1, 0, 5);
+  CHECK_FALSE(found());
+  game.SetIdentity(4, 0, 5);
+  CHECK(found());
+  game.SetIdentity(4, 5, 0);
+  CHECK_FALSE(found());
+  for (const uint8_t type : {uint8_t{0}, uint8_t{2}, uint8_t{3}, uint8_t{5}, uint8_t{255}}) {
+    game.SetIdentity(type, 5, 5);
+    CHECK_FALSE(found());
+  }
+  game.SetIdentity(1, 5, 0);
+  for (const size_t number : {size_t{0x20}, size_t{0x28}}) {
+    GameMemory::Put(game.players, 0x7a0 + number, ~uint64_t{0});
+    CHECK_FALSE(found());
+    GameMemory::Put(game.players, 0x7a0 + number, uint64_t{7});
+    CHECK(found());
+  }
 }
 
 TEST_CASE("the state of the game's multiplayer system is read correctly") {

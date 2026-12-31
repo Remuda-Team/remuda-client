@@ -9,11 +9,27 @@ namespace {
 
 constexpr size_t kPlayerSize = 0x7a0;
 constexpr size_t kPlayerLocalIndex = 0x48;
+// Who the player is. The game keeps the number of an account in one of two places, by its type.
+constexpr size_t kPlayerFirstId = 0x20;
+constexpr size_t kPlayerSecondId = 0x28;
+constexpr size_t kPlayerLongNumber = 0x30;
+constexpr size_t kPlayerShortNumber = 0x38;
+constexpr size_t kPlayerType = 0x40;
+constexpr uint8_t kLongNumberType = 1;
+constexpr uint8_t kShortNumberType = 4;
 constexpr size_t kSessionPlaces = 2;
 constexpr size_t kSessionPlaceSize = 0x3350;
 constexpr size_t kPlaceInUse = 0x8;
 constexpr size_t kPlaceClosing = 0xb;
-constexpr size_t kAttributesSize = 80;
+// What a session is about, for matchmaking. This is the game's own way to say "nothing": no mode, no
+// type, and no values. The game does not accept zeros for the first two, but does not notice that
+// it failed either. It then hosts with a slot count of -1 and crashes.
+struct Attributes {
+  int32_t mode = -1;
+  int32_t type = -1;
+  uint8_t values[72] = {};
+};
+static_assert(sizeof(Attributes) == 80);
 constexpr int kSlots = 16;
 
 const char* Name(HostBlock block) {
@@ -30,6 +46,23 @@ const char* Name(HostBlock block) {
   return "unknown";
 }
 
+// The check the game makes when it sets up a session. There too it ignores a failure.
+bool HasIdentity(uint64_t player) {
+  uint64_t first = 0;
+  uint64_t second = 0;
+  uint64_t longNumber = 0;
+  uint32_t shortNumber = 0;
+  uint8_t type = 0;
+  if (!SafeRead(player + kPlayerFirstId, first) || !SafeRead(player + kPlayerSecondId, second) ||
+      !SafeRead(player + kPlayerLongNumber, longNumber) ||
+      !SafeRead(player + kPlayerShortNumber, shortNumber) ||
+      !SafeRead(player + kPlayerType, type) || first == ~uint64_t{0} || second == ~uint64_t{0}) {
+    return false;
+  }
+  return (type == kLongNumberType && longNumber != 0) ||
+         (type == kShortNumberType && shortNumber != 0);
+}
+
 void* FirstLocalPlayer(std::span<const uint8_t> image, uint64_t manager) {
   uint64_t holder = 0;
   uint64_t players = 0;
@@ -43,6 +76,7 @@ void* FirstLocalPlayer(std::span<const uint8_t> image, uint64_t manager) {
   int localIndex = -1;
   // The game only hosts for local player 0.
   if (!SafeRead(player + kPlayerLocalIndex, localIndex) || localIndex != 0) return nullptr;
+  if (!HasIdentity(player)) return nullptr;
   return reinterpret_cast<void*>(player);
 }
 
@@ -118,11 +152,11 @@ std::optional<std::string> HostTrigger::OnFrame() {
   if (block != HostBlock::None) return std::format("host blocked={}", Name(block));
 
   const int8_t slot = 0;
-  alignas(16) const uint8_t attributes[kAttributesSize] = {};
+  alignas(16) const Attributes attributes;
   bridge_.Arm();
   // With `lan` true this function does not ask whether the player is signed in. Nothing in the
   // game is changed for that.
-  const bool hosting = static_cast<uint8_t>(hostSession_(game.player, &slot, attributes, kSlots, 0,
+  const bool hosting = static_cast<uint8_t>(hostSession_(game.player, &slot, &attributes, kSlots, 0,
                                                          /*lan=*/true, /*flag=*/false)) != 0;
   if (!hosting) bridge_.Disarm();
   asked_ = true;
