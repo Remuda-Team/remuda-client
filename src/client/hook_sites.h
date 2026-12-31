@@ -1,0 +1,26 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace remuda {
+
+// A function in the game that Remuda hooks, and the bytes it must start with.
+struct HookSite {
+  const char* name;
+  uint32_t rva;
+  std::array<uint8_t, 16> expected;
+};
+
+// The sites for the supported build: pre_update, send_packet, unpack.
+std::span<const HookSite> Sites();
+
+// Names of the sites whose bytes differ from what is expected. `image` is the program as it is
+// laid out in memory. A site that does not fit inside it counts as a mismatch.
+std::vector<std::string> MismatchedSites(std::span<const uint8_t> image,
+                                         std::span<const HookSite> sites);
+
+}  // namespace remuda

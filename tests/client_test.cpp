@@ -1,0 +1,253 @@
+#include "client/client.h"
+
+#include <doctest/doctest.h>
+
+#include <cstring>
+#include <fstream>
+#include <thread>
+
+#include "support.h"
+
+using namespace remuda;
+using namespace std::chrono_literals;
+
+namespace {
+
+// Three tiny functions that stand in for the game's. The first returns its argument plus 7, the
+// others return their fourth argument, so a lost argument or result would show.
+constexpr std::array<uint8_t, 16> kPlusSeven = {0x48, 0x8d, 0x41, 0x07, 0xc3, 0x90, 0x90, 0x90,
+                                                0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+constexpr std::array<uint8_t, 16> kFourth = {0x44, 0x89, 0xc8, 0x90, 0x90, 0xc3, 0x90, 0x90,
+                                             0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+constexpr HookSite kFakeSites[] = {
+    {"pre_update", 0x1000, kPlusSeven}, {"send_packet", 0x1100, kFourth}, {"unpack", 0x1200, kFourth}};
+
+// The size and offsets of the real game, with only the pages a test needs.
+class FakeGame {
+ public:
+  static constexpr size_t kSize = 0x2c46000;
+  FakeGame() {
+    base_ = static_cast<uint8_t*>(VirtualAlloc(nullptr, kSize, MEM_RESERVE, PAGE_NOACCESS));
+    REQUIRE(base_);
+    Commit(0x1000, PAGE_EXECUTE_READWRITE);
+    for (const auto& site : kFakeSites) {
+      std::memcpy(base_ + site.rva, site.expected.data(), site.expected.size());
+    }
+  }
+  ~FakeGame() { VirtualFree(base_, 0, MEM_RELEASE); }
+  void Commit(size_t rva, DWORD access = PAGE_READWRITE) {
+    REQUIRE(VirtualAlloc(base_ + rva, 1, MEM_COMMIT, access));
+  }
+  template <typename T>
+  void Put(size_t rva, T value) {
+    std::memcpy(base_ + rva, &value, sizeof(value));
+  }
+  std::span<const uint8_t> Image() const { return {base_, kSize}; }
+  uint8_t* At(size_t rva) const { return base_ + rva; }
+  uint64_t PreUpdate(uint64_t self) const {
+    return reinterpret_cast<uint64_t (*)(uint64_t)>(base_ + 0x1000)(self);
+  }
+  uint64_t Packet(size_t rva, uint32_t fourth) const {
+    return reinterpret_cast<uint64_t (*)(void*, void*, void*, uint32_t)>(base_ + rva)(
+        nullptr, nullptr, nullptr, fourth);
+  }
+
+ private:
+  uint8_t* base_;
+};
+
+// Runs the client on its own thread, as it does in the game, and stops it at the end.
+class RunningClient {
+ public:
+  RunningClient(const FakeGame& game, std::span<const HookSite> sites,
+                std::chrono::milliseconds tickEvery = 20ms, const std::string& logFolder = "logs")
+      : folder_(L"client"),
+        ready_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
+        stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
+    ClientConfig config{.image = game.Image(),
+                        .sites = sites,
+                        .logFile = folder_.Path() / logFolder / "client.log",
+                        .ready = ready_,
+                        .stop = stop_,
+                        .tickEvery = tickEvery,
+                        .settle = 1ms};
+    log_ = config.logFile;
+    std::ofstream(folder_.Path() / "a file") << "x";
+    thread_ = std::thread([config] { RunClient(config); });
+    REQUIRE(WaitForSingleObject(ready_, 5000) == WAIT_OBJECT_0);
+  }
+  ~RunningClient() {
+    Stop();
+    CloseHandle(ready_);
+    CloseHandle(stop_);
+  }
+  void Stop() {
+    SetEvent(stop_);
+    if (thread_.joinable()) thread_.join();
+  }
+  std::vector<std::string> Lines() const { return ReadLines(log_); }
+  bool EventuallyLogs(const std::string& text) const {
+    return Eventually([&] {
+      for (const auto& line : Lines()) {
+        if (line.find(text) != std::string::npos) return true;
+      }
+      return false;
+    });
+  }
+
+ private:
+  TempFolder folder_;
+  std::filesystem::path log_;
+  HANDLE ready_;
+  HANDLE stop_;
+  std::thread thread_;
+};
+
+}  // namespace
+
+TEST_CASE("log lines have the format the launcher and the test notes rely on") {
+  CHECK(FormatTick({.seconds = 10, .preUpdate = 600, .intact = true}) ==
+        "tick t=10 pre_update=600 send_packet=0 unpack=0 intact=1");
+  CHECK(FormatProbe({.manager = 1, .netState = 0, .allocator = 1, .players = 1, .playerIndex = 0}) ==
+        "probe manager=1 net_state=0 allocator=1 players=1 player_index=0");
+  CHECK(FormatProbe({}) ==
+        "probe manager=-1 net_state=-1 allocator=-1 players=-1 player_index=-1");
+}
+
+TEST_CASE("calls are counted and passed through unchanged") {
+  FakeGame game;
+  RunningClient client(game, kFakeSites);
+  CHECK(game.PreUpdate(100) == 107);
+  CHECK(game.PreUpdate(200) == 207);
+  CHECK(game.Packet(0x1100, 42) == 42);
+  CHECK(game.Packet(0x1200, 43) == 43);
+  CHECK(game.Packet(0x1200, 44) == 44);
+  CHECK(game.Packet(0x1200, 45) == 45);
+  CHECK(client.EventuallyLogs("pre_update=2 send_packet=1 unpack=3 intact=1"));
+  CHECK(client.Lines().front() == "start build_sites=ok");
+}
+
+TEST_CASE("stopping takes the hooks out and leaves the game working") {
+  FakeGame game;
+  RunningClient client(game, kFakeSites);
+  client.Stop();
+  CHECK(client.Lines().back() == "stop removed=1");
+  CHECK(std::memcmp(game.At(0x1000), kPlusSeven.data(), 16) == 0);
+  CHECK(std::memcmp(game.At(0x1200), kFourth.data(), 16) == 0);
+  CHECK(game.PreUpdate(1) == 8);
+}
+
+TEST_CASE("one different byte means nothing is hooked") {
+  FakeGame game;
+  *game.At(0x1200 + 15) = 0xcc;
+  RunningClient client(game, kFakeSites);
+  CHECK(client.EventuallyLogs("refused sites=unpack"));
+  CHECK(std::memcmp(game.At(0x1000), kPlusSeven.data(), 16) == 0);
+}
+
+TEST_CASE("a hook that is overwritten is reported once and never put back") {
+  FakeGame game;
+  RunningClient client(game, kFakeSites);
+  std::memcpy(game.At(0x1000), kPlusSeven.data(), 16);
+  FlushInstructionCache(GetCurrentProcess(), game.At(0x1000), 16);
+  REQUIRE(client.EventuallyLogs("HOOK_CHANGED t="));
+  std::this_thread::sleep_for(100ms);
+  CHECK(CountStarting(client.Lines(), "HOOK_CHANGED") == 1);
+  CHECK(CountStarting(client.Lines(), "tick") >= 1);
+  CHECK(client.Lines().back().starts_with("HOOK_CHANGED"));
+  CHECK(std::memcmp(game.At(0x1000), kPlusSeven.data(), 16) == 0);
+  // The other two hooks are taken out too: the game has reacted, so Remuda gets out of the way.
+  CHECK(client.Lines().back().ends_with(" removed=1"));
+  CHECK(std::memcmp(game.At(0x1100), kFourth.data(), 16) == 0);
+  CHECK(std::memcmp(game.At(0x1200), kFourth.data(), 16) == 0);
+  client.Stop();
+  CHECK(client.Lines().back() == "stop removed=1");
+}
+
+TEST_CASE("a hook that is overwritten just before stopping is still reported") {
+  FakeGame game;
+  RunningClient client(game, kFakeSites, 1h);
+  *game.At(0x1100) = 0xcc;
+  client.Stop();
+  const auto lines = client.Lines();
+  REQUIRE(lines.size() == 3);
+  CHECK(lines[1].starts_with("HOOK_CHANGED t="));
+  CHECK(lines[2] == "stop removed=0");
+  CHECK(*game.At(0x1100) == 0xcc);
+}
+
+TEST_CASE("without a log nothing is hooked") {
+  FakeGame game;
+  RunningClient client(game, kFakeSites, 20ms, "a file");
+  CHECK(std::memcmp(game.At(0x1000), kPlusSeven.data(), 16) == 0);
+  CHECK(std::memcmp(game.At(0x1200), kFourth.data(), 16) == 0);
+}
+
+// Cannot be undone, so CTest runs this one in a program of its own.
+TEST_CASE("locked: hooks that cannot be taken out are not reported as removed" *
+          doctest::skip()) {
+  FakeGame game;
+  RunningClient client(game, kFakeSites);
+  PROCESS_MITIGATION_DYNAMIC_CODE_POLICY policy{};
+  policy.ProhibitDynamicCode = 1;
+  REQUIRE(SetProcessMitigationPolicy(ProcessDynamicCodePolicy, &policy, sizeof(policy)));
+  client.Stop();
+  CHECK(*game.At(0x1000) == 0xe9);
+  CHECK(client.Lines().back() == "stop removed=0");
+}
+
+TEST_CASE("the probe reads the game's network state") {
+  FakeGame game;
+  game.Commit(0x2c45000);
+  uint8_t manager[0xd00] = {};
+  uint8_t indexHolder[0x2940] = {};
+  const int netState = 2;
+  const int playerIndex = 3;
+  const uint64_t somewhere = 0x1234;
+  std::memcpy(manager + 0x4c, &netState, 4);
+  std::memcpy(indexHolder + 0x2938, &playerIndex, 4);
+
+  // Nothing set up yet: the pointers are readable but null.
+  CHECK(FormatProbe(ReadProbe(game.Image())) ==
+        "probe manager=0 net_state=-1 allocator=0 players=-1 player_index=-1");
+
+  game.Put(0x2c45620, static_cast<void*>(manager));
+  game.Put(0x2c456e8, static_cast<void*>(indexHolder));
+  CHECK(FormatProbe(ReadProbe(game.Image())) ==
+        "probe manager=1 net_state=2 allocator=0 players=0 player_index=3");
+
+  game.Put(0x2c455d8, somewhere);
+  std::memcpy(manager + 0xcf0, &somewhere, 8);
+  CHECK(FormatProbe(ReadProbe(game.Image())) ==
+        "probe manager=1 net_state=2 allocator=1 players=1 player_index=3");
+}
+
+TEST_CASE("the probe survives memory that cannot be read") {
+  FakeGame game;  // the page with the pointers is not there
+  CHECK(FormatProbe(ReadProbe(game.Image())) == FormatProbe({}));
+  CHECK(FormatProbe(ReadProbe({})) == FormatProbe({}));
+  game.Commit(0x2c45000);
+  game.Put(0x2c45620, uint64_t{0x10});  // a pointer to nowhere
+  CHECK(ReadProbe(game.Image()).manager == 1);
+  CHECK(ReadProbe(game.Image()).netState == -1);
+}
+
+TEST_CASE("the client refuses a program that is not the game, which keeps running") {
+  TempFolder folder(L"other copy");
+  std::filesystem::copy(BinFolder() / "remuda_client.dll", folder.Path());
+  const auto dll = (BinFolder() / "remuda_client.dll").wstring();
+  const auto copy = (folder.Path() / "remuda_client.dll").wstring();
+  ChildProcess game(BinFolder() / "dummy_game.exe",
+                    {L"--load", dll, L"--load", dll, L"--load", copy});
+  const std::string name = "client-" + std::to_string(game.Pid()) + ".log";
+  // Either copy may be the first to run. What matters is that only one does.
+  const auto lines = [&] {
+    auto all = ReadLines(BinFolder() / "logs" / name);
+    for (const auto& line : ReadLines(folder.Path() / "logs" / name)) all.push_back(line);
+    return all;
+  };
+  REQUIRE(Eventually([&] { return !lines().empty(); }));
+  std::this_thread::sleep_for(200ms);
+  CHECK(lines() == std::vector<std::string>{"refused sites=pre_update,send_packet,unpack"});
+  CHECK(game.Running());
+}

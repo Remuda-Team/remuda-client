@@ -16,6 +16,8 @@ Needs Visual Studio 2022 with the C++ tools, CMake 3.28 or newer, and Ninja.
 .\tools\dev.cmd ctest --preset debug
 ```
 
+For use with the game, build the `release` preset and run `build\release\bin\remuda-launch.exe`. The `debug` build is only for the tests: its hooks do not pass everything through exactly as the game sent it.
+
 ## Licence
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
