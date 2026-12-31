@@ -1,9 +1,12 @@
 #include "client/client.h"
 
+#include <algorithm>
 #include <atomic>
 #include <format>
 
+#include "client/game_memory.h"
 #include "client/hook_set.h"
+#include "client/host_trigger.h"
 #include "client/log.h"
 #include "client/packet_bridge.h"
 #include "client/session_bridge.h"
@@ -16,9 +19,14 @@ std::atomic<uint64_t> sendPacketCalls;
 std::atomic<uint64_t> unpackCalls;
 std::atomic<uint64_t> receiveCalls;
 
+struct Bridges {
+  PacketBridge packets;
+  SessionBridge session;
+  HostTrigger host;
+  Log& log;
+};
 // Null when Remuda is not running. Then every call just goes to the game.
-std::atomic<PacketBridge*> packetBridge;
-std::atomic<SessionBridge*> sessionBridge;
+std::atomic<Bridges*> bridges;
 
 using PreUpdateFn = uint64_t (*)(void* self);
 PreUpdateFn originalPreUpdate;
@@ -30,14 +38,17 @@ SessionBridge::SessionHostFn originalSessionHost;
 
 uint64_t OnPreUpdate(void* self) {
   preUpdateCalls.fetch_add(1, std::memory_order_relaxed);
-  if (SessionBridge* bridge = sessionBridge) bridge->OnFrame(GetTickCount64());
+  if (Bridges* running = bridges) {
+    running->session.OnFrame(GetTickCount64());
+    if (const auto line = running->host.OnFrame()) running->log.Line(*line);
+  }
   return originalPreUpdate(self);
 }
 uint64_t OnSendPacket(void* self, const GameAddress* to, const uint8_t* packet, uint32_t extra) {
   sendPacketCalls.fetch_add(1, std::memory_order_relaxed);
-  PacketBridge* bridge = packetBridge;
-  return bridge ? bridge->OnSendPacket(self, to, packet, extra, originalSendPacket)
-                : originalSendPacket(self, to, packet, extra);
+  Bridges* running = bridges;
+  return running ? running->packets.OnSendPacket(self, to, packet, extra, originalSendPacket)
+                 : originalSendPacket(self, to, packet, extra);
 }
 uint64_t OnUnpack(void* self, const GameAddress* from, const uint8_t* data, uint32_t length) {
   unpackCalls.fetch_add(1, std::memory_order_relaxed);
@@ -45,43 +56,47 @@ uint64_t OnUnpack(void* self, const GameAddress* from, const uint8_t* data, uint
 }
 uint64_t OnReceive(void* self) {
   receiveCalls.fetch_add(1, std::memory_order_relaxed);
-  PacketBridge* bridge = packetBridge;
-  return bridge ? bridge->OnReceive(self, originalReceive, OnUnpack) : originalReceive(self);
+  Bridges* running = bridges;
+  return running ? running->packets.OnReceive(self, originalReceive, OnUnpack)
+                 : originalReceive(self);
 }
 uint64_t OnDoCmd(void* innerSession, void* request) {
-  SessionBridge* bridge = sessionBridge;
-  return bridge ? bridge->OnDoCmd(innerSession, request, originalDoCmd)
-                : originalDoCmd(innerSession, request);
+  Bridges* running = bridges;
+  return running ? running->session.OnDoCmd(innerSession, request, originalDoCmd)
+                 : originalDoCmd(innerSession, request);
 }
 uint64_t OnSessionHost(void* session, void* player, int mode, int publicSlots, int privateSlots,
                        void* attributes, uint32_t flags, void* data, uint32_t size, void* status) {
-  SessionBridge* bridge = sessionBridge;
-  return bridge ? bridge->OnSessionHost(session, player, mode, publicSlots, privateSlots,
-                                        attributes, flags, data, size, status, originalSessionHost)
-                : originalSessionHost(session, player, mode, publicSlots, privateSlots, attributes,
-                                      flags, data, size, status);
+  Bridges* running = bridges;
+  return running ? running->session.OnSessionHost(session, player, mode, publicSlots, privateSlots,
+                                                  attributes, flags, data, size, status,
+                                                  originalSessionHost)
+                 : originalSessionHost(session, player, mode, publicSlots, privateSlots,
+                                       attributes, flags, data, size, status);
 }
 
-// Where the game keeps the objects a session will need. See note 07, section 5.
-constexpr uint32_t kManagerPointer = 0x2c45620;
-constexpr uint32_t kAllocatorPointer = 0x2c455d8;
-constexpr uint32_t kIndexHolderPointer = 0x2c456e8;
-constexpr uint32_t kManagerNetState = 0x4c;
-constexpr uint32_t kManagerPlayers = 0xcf0;
-constexpr uint32_t kHolderPlayerIndex = 0x2938;
-
-// Reads through Windows, so an address that is not readable is an error and not a crash.
-template <typename T>
-bool SafeRead(uint64_t address, T& out) {
-  SIZE_T read = 0;
-  return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(address), &out,
-                           sizeof(T), &read) &&
-         read == sizeof(T);
+const char* Name(SessionBridge::Stage stage) {
+  switch (stage) {
+    case SessionBridge::Stage::Idle: return "idle";
+    case SessionBridge::Stage::Armed: return "armed";
+    case SessionBridge::Stage::Hosting: return "hosting";
+    case SessionBridge::Stage::Hosted: return "hosted";
+    case SessionBridge::Stage::Joining: return "joining";
+  }
+  return "unknown";
 }
 
-bool ReadImagePointer(std::span<const uint8_t> image, uint32_t rva, uint64_t& out) {
-  if (image.size() < rva + sizeof(out)) return false;
-  return SafeRead(reinterpret_cast<uint64_t>(image.data()) + rva, out);
+// How the session we asked for is doing. -1 means it is gone or could not be read.
+std::string FormatSession(const Bridges& running) {
+  int state = -1;
+  int members = -1;
+  if (const auto session = reinterpret_cast<uint64_t>(running.session.Session())) {
+    if (!SafeRead(session + kSessionInner + kInnerState, state)) state = -1;
+    if (!SafeRead(session + kSessionInner + kInnerMembers, members)) members = -1;
+  }
+  return std::format("session state={} members={} relayed_out={} relayed_in={} stage={}", state,
+                     members, running.packets.RelayedOut(), running.packets.RelayedIn(),
+                     Name(running.session.CurrentStage()));
 }
 
 std::string Join(const std::vector<std::string>& names) {
@@ -93,6 +108,12 @@ std::string Join(const std::vector<std::string>& names) {
   return text;
 }
 
+template <typename Function>
+Function FunctionAt(const ClientConfig& config, SiteIndex site) {
+  return reinterpret_cast<Function>(const_cast<uint8_t*>(config.image.data()) +
+                                    config.sites[site].rva);
+}
+
 // Hooks the sites, or logs why not.
 bool Start(const ClientConfig& config, HookSet& hooks, Log& log) {
   // Without a log nobody could tell what Remuda did, so it does nothing.
@@ -102,11 +123,8 @@ bool Start(const ClientConfig& config, HookSet& hooks, Log& log) {
     log.Line("refused sites=" + Join(bad));
     return false;
   }
-  const auto at = [&](size_t i) {
-    return const_cast<uint8_t*>(config.image.data()) + config.sites[i].rva;
-  };
   const auto hook = [&](SiteIndex site, auto* detour, auto*& original) {
-    return HookRequest{at(site), reinterpret_cast<void*>(detour),
+    return HookRequest{FunctionAt<void*>(config, site), reinterpret_cast<void*>(detour),
                        reinterpret_cast<void**>(&original)};
   };
   const HookRequest requests[] = {
@@ -170,13 +188,16 @@ void RunClient(const ClientConfig& config) {
   using Clock = std::chrono::steady_clock;
   Log log(config.logFile);
   RelayClient relay;
-  PacketBridge packets(relay);
-  SessionBridge session(relay);
+  Bridges running{
+      .packets = PacketBridge(relay),
+      .session = SessionBridge(relay),
+      .host = HostTrigger(config.image, FunctionAt<HostTrigger::HostSessionFn>(config, kHostSession),
+                          running.session, relay),
+      .log = log};
   HookSet hooks;
   const bool started = Start(config, hooks, log);
   if (started) {
-    packetBridge = &packets;
-    sessionBridge = &session;
+    bridges = &running;
     relay.Start(config.relayPort);
   }
   SetEvent(config.ready);
@@ -186,12 +207,10 @@ void RunClient(const ClientConfig& config) {
   const auto seconds = [&] {
     return std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - begin).count();
   };
-  const auto wait = static_cast<DWORD>(config.tickEvery.count());
   bool intact = true;
   const auto stopHooks = [&] {
     const bool removed = hooks.Remove();
-    packetBridge = nullptr;
-    sessionBridge = nullptr;
+    bridges = nullptr;
     relay.Stop();
     return removed;
   };
@@ -201,7 +220,21 @@ void RunClient(const ClientConfig& config) {
     log.Line(std::format("HOOK_CHANGED t={} removed={}", when, stopHooks() ? 1 : 0));
   };
 
-  for (int count = 1; intact && WaitForSingleObject(config.stop, wait) == WAIT_TIMEOUT; ++count) {
+  // Waits for the next tick, and passes on requests to host. False when it is time to stop.
+  const auto waitForTick = [&](Clock::time_point tick) {
+    const HANDLE events[] = {config.stop, config.host};
+    const DWORD count = config.host ? 2 : 1;
+    for (;;) {
+      const auto left = std::chrono::ceil<std::chrono::milliseconds>(tick - Clock::now()).count();
+      const DWORD result = WaitForMultipleObjects(count, events, FALSE,
+                                                  static_cast<DWORD>(std::max<long long>(left, 0)));
+      if (result == WAIT_TIMEOUT) return true;
+      if (result != WAIT_OBJECT_0 + 1) return false;
+      running.host.Request();
+    }
+  };
+
+  for (int count = 1; intact && waitForTick(Clock::now() + config.tickEvery); ++count) {
     intact = hooks.Intact();
     log.Line(FormatTick({.seconds = seconds(),
                          .preUpdate = preUpdateCalls,
@@ -209,9 +242,10 @@ void RunClient(const ClientConfig& config) {
                          .unpack = unpackCalls,
                          .receive = receiveCalls,
                          .player = relay.Id(),
-                         .relayedOut = packets.RelayedOut(),
-                         .relayedIn = packets.RelayedIn(),
+                         .relayedOut = running.packets.RelayedOut(),
+                         .relayedIn = running.packets.RelayedIn(),
                          .intact = intact}));
+    if (running.host.Asked()) log.Line(FormatSession(running));
     if (count % 6 == 0) log.Line(FormatProbe(ReadProbe(config.image)));
     if (!intact) reportChange();
   }

@@ -138,16 +138,25 @@ ExitCode Run(const LaunchOptions& options) {
   }
 }
 
+// Asks the client in every running copy of the game.
+ExitCode Ask(const LaunchOptions& options, bool (*ask)(uint32_t pid), const char* done) {
+  bool asked = false;
+  for (uint32_t pid : FindProcesses(options.gameExe)) asked |= ask(pid);
+  if (!asked) return Finish(options, kNotLoaded);
+  options.print(done);
+  return kLoaded;
+}
+
 }  // namespace
 
 ExitCode RunLauncher(const LaunchOptions& options) { return Finish(options, Run(options)); }
 
 ExitCode RunStop(const LaunchOptions& options) {
-  bool asked = false;
-  for (uint32_t pid : FindProcesses(options.gameExe)) asked |= StopClient(pid);
-  if (!asked) return Finish(options, kNotLoaded);
-  options.print("Asked Remuda to take its hooks out. The log says when it has.");
-  return kLoaded;
+  return Ask(options, StopClient, "Asked Remuda to take its hooks out. The log says when it has.");
+}
+
+ExitCode RunHost(const LaunchOptions& options) {
+  return Ask(options, AskToHost, "Asked Remuda to host a session. The log says how it goes.");
 }
 
 }  // namespace remuda

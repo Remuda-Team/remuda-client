@@ -8,7 +8,7 @@
 
 namespace remuda {
 
-// A function in the game that Remuda hooks, and the bytes it must start with.
+// A function in the game that Remuda hooks or calls, and the bytes it must start with.
 struct HookSite {
   const char* name;
   uint32_t rva;
@@ -16,7 +16,7 @@ struct HookSite {
 };
 
 // Where each site is in the list, here and in the tests.
-enum SiteIndex : size_t { kPreUpdate, kSendPacket, kUnpack, kReceive, kDoCmd, kSessionHost, kSiteCount };
+enum SiteIndex : size_t { kPreUpdate, kSendPacket, kUnpack, kReceive, kDoCmd, kSessionHost, kHostSession, kSiteCount };
 
 // The sites for the supported build, in the order of SiteIndex.
 std::span<const HookSite> Sites();

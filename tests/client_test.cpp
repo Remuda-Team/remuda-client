@@ -32,6 +32,7 @@ constexpr HookSite kFakeSites[] = {
     {"receive", 0x1300, kPlusSeven},
     {"do_cmd", 0x1400, kPlusSeven},
     {"session_host", 0x1500, kLast},
+    {"host_session", 0x1600, kFourth},  // answers 16, which is yes
 };
 
 // A port on which nothing answers.
@@ -82,12 +83,14 @@ class RunningClient {
                 uint16_t relayPort = kNoServer)
       : folder_(L"client"),
         ready_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
-        stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
+        stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
+        host_(CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
     ClientConfig config{.image = game.Image(),
                         .sites = sites,
                         .logFile = folder_.Path() / logFolder / "client.log",
                         .ready = ready_,
                         .stop = stop_,
+                        .host = host_,
                         .tickEvery = tickEvery,
                         .settle = 1ms,
                         .relayPort = relayPort};
@@ -100,7 +103,9 @@ class RunningClient {
     Stop();
     CloseHandle(ready_);
     CloseHandle(stop_);
+    CloseHandle(host_);
   }
+  void AskToHost() { SetEvent(host_); }
   void Stop() {
     SetEvent(stop_);
     if (thread_.joinable()) thread_.join();
@@ -121,6 +126,7 @@ class RunningClient {
   std::filesystem::path log_;
   HANDLE ready_;
   HANDLE stop_;
+  HANDLE host_;
   std::thread thread_;
 };
 
@@ -163,6 +169,72 @@ TEST_CASE("session requests go to the game when nobody asked to host") {
                                                   void*, uint32_t, void*)>(game.At(0x1500));
   CHECK(host(nullptr, nullptr, 2, 16, 0, nullptr, 8, nullptr, 0, status) ==
         reinterpret_cast<uint64_t>(status));
+}
+
+TEST_CASE("asked to host, the client takes a session from start to finish") {
+  LocalServer server;
+  FakeGame game;
+  game.Commit(0x2c45000);
+  alignas(8) uint8_t manager[0xd00] = {};
+  alignas(8) uint8_t holder[0x2940] = {};
+  alignas(8) uint8_t player[0x7a0] = {};
+  std::vector<uint8_t> sessions(0x3350 * 2);
+  const auto put = [](uint8_t* at, auto value) { std::memcpy(at, &value, sizeof(value)); };
+  game.Put(0x2c45620, static_cast<void*>(manager));
+  game.Put(0x2c455d8, uint64_t{1});
+  game.Put(0x2c456e8, static_cast<void*>(holder));
+  put(manager + 0x4c, 1);
+  put(manager + 0xcf0, static_cast<void*>(player));
+  put(manager + 0xcf8, static_cast<void*>(sessions.data()));
+
+  RunningClient client(game, kFakeSites, 20ms, "logs", server.Port());
+  REQUIRE(client.EventuallyLogs(" player=1 "));
+  CHECK_FALSE(client.HasLogged("session "));
+  client.AskToHost();
+  REQUIRE(Eventually([&] {
+    game.PreUpdate(1);
+    return client.HasLogged("host asked result=1");
+  }));
+  CHECK(client.EventuallyLogs(
+      "session state=-1 members=-1 relayed_out=0 relayed_in=0 stage=armed"));
+
+  // From here on, what the real game does after that call.
+  uint8_t* session = sessions.data() + 0x1a0;
+  uint8_t* inner = session + 0xca0;
+  const auto host = reinterpret_cast<uint64_t (*)(void*, void*, int, int, int, void*, uint32_t,
+                                                  void*, uint32_t, uint64_t)>(game.At(0x1500));
+  CHECK(host(session, player, 2, 16, 0, nullptr, 8, nullptr, 0, 1) == 1);
+  const auto doCmd = reinterpret_cast<uint64_t (*)(void*, void*)>(game.At(0x1400));
+  const auto request = [&](int type) {
+    alignas(8) uint8_t bytes[0x200] = {};
+    int32_t overall[2] = {};
+    put(bytes + 0x8, type);
+    put(bytes + 0x18, static_cast<void*>(overall));
+    CHECK(doCmd(inner, bytes) == 1);
+    CHECK(Eventually([&] {
+      game.PreUpdate(1);
+      return bytes[0x28] == 3;
+    }));
+    put(inner + 0x6f0, uint64_t{0});
+  };
+  request(0);
+  put(inner + 0x8, 2);
+  CHECK(client.EventuallyLogs("session state=2 members=0 relayed_out=0 relayed_in=0 stage=hosted"));
+  request(5);
+  put(inner + 0x5e8, 1);
+  CHECK(client.EventuallyLogs("session state=2 members=1 relayed_out=0 relayed_in=0 stage=idle"));
+  CHECK(CountStarting(client.Lines(), "host ") == 1);
+}
+
+TEST_CASE("asked to host without a server, the client says why not") {
+  FakeGame game;
+  RunningClient client(game, kFakeSites);
+  client.AskToHost();
+  CHECK(Eventually([&] {
+    game.PreUpdate(1);
+    return client.HasLogged("host blocked=no_manager");
+  }));
+  CHECK_FALSE(client.HasLogged("session "));
 }
 
 TEST_CASE("the game's packets travel through the relay in both directions") {
@@ -312,6 +384,6 @@ TEST_CASE("the client refuses a program that is not the game, which keeps runnin
   };
   REQUIRE(Eventually([&] { return !lines().empty(); }));
   std::this_thread::sleep_for(200ms);
-  CHECK(lines() == std::vector<std::string>{"refused sites=pre_update,send_packet,unpack,receive,do_cmd,session_host"});
+  CHECK(lines() == std::vector<std::string>{"refused sites=pre_update,send_packet,unpack,receive,do_cmd,session_host,host_session"});
   CHECK(game.Running());
 }

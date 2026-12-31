@@ -34,7 +34,8 @@ DWORD WINAPI ClientThread(void* module) {
   config.logFile = FolderOf(static_cast<HMODULE>(module)) / L"logs" / (L"client-" + pid + L".log");
   config.stop = CreateEventW(nullptr, TRUE, FALSE, (L"Local\\RemudaStop-" + pid).c_str());
   config.ready = CreateEventW(nullptr, TRUE, FALSE, (L"Local\\RemudaReady-" + pid).c_str());
-  if (config.stop && config.ready) remuda::RunClient(config);
+  config.host = CreateEventW(nullptr, FALSE, FALSE, (L"Local\\RemudaHost-" + pid).c_str());
+  if (config.stop && config.ready && config.host) remuda::RunClient(config);
   return 0;
 }
 

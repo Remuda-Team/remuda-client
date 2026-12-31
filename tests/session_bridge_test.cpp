@@ -137,7 +137,12 @@ TEST_CASE("a host request fails when somebody else hosts, and the bridge disarms
 
   f.bridge.Arm();
   CHECK(f.DoCmd(f.request));
+  int session;
+  hostResult = 1;
+  f.bridge.OnSessionHost(&session, nullptr, 1, 16, 0, nullptr, 0, nullptr, 0, nullptr, GameSessionHost);
+  CHECK(f.bridge.Session() == nullptr);  // not ours
   CHECK(f.EventuallyState(f.request, kFailed));
+  CHECK(f.bridge.CurrentStage() == SessionBridge::Stage::Idle);
   f.Clear();
   CHECK_FALSE(f.DoCmd(f.request));
   CHECK(originalCalls == 1);
@@ -154,6 +159,7 @@ TEST_CASE("without an answer a host request fails after five seconds") {
   CHECK(f.State(f.request) == kWaiting);
   f.bridge.OnFrame(15'000);
   CHECK(f.State(f.request) == kFailed);
+  CHECK(f.bridge.Session() == nullptr);
   f.Clear();
   CHECK_FALSE(f.DoCmd(f.request));
 }
@@ -232,8 +238,10 @@ TEST_CASE("only an armed bridge changes the mode, only from 2 to 0, and nothing 
   f.bridge.Arm();
   host(1);
   CHECK(seen == with(1));
+  CHECK(f.bridge.Session() == nullptr);
   CHECK(host(2) == 0x101);
   CHECK(seen == with(0));
+  CHECK(f.bridge.Session() == &things[0]);
   // The attempt goes on.
   CHECK(f.DoCmd(f.request));
 }

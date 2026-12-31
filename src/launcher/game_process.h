@@ -39,4 +39,7 @@ ClientAnswer WaitForClient(uint32_t pid, const std::filesystem::path& dll,
 // Asks a loaded client to take its hooks out. False if no client is loaded.
 bool StopClient(uint32_t pid);
 
+// Asks a loaded client to host a session. False if no client is loaded.
+bool AskToHost(uint32_t pid);
+
 }  // namespace remuda

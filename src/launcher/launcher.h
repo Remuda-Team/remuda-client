@@ -44,4 +44,7 @@ ExitCode RunLauncher(const LaunchOptions& options);
 // Asks the client in the running game to take its hooks out.
 ExitCode RunStop(const LaunchOptions& options);
 
+// Asks the client in the running game to host a session.
+ExitCode RunHost(const LaunchOptions& options);
+
 }  // namespace remuda

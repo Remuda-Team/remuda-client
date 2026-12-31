@@ -17,6 +17,7 @@ class Log {
   ~Log();
 
   bool IsOpen() const { return file_ != INVALID_HANDLE_VALUE; }
+  // Several threads may write: each line goes to Windows in one piece.
   void Line(std::string_view text);
 
  private:

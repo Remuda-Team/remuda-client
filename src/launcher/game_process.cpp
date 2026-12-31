@@ -217,9 +217,15 @@ ClientAnswer WaitForClient(uint32_t pid, const std::filesystem::path& dll,
   return answer;
 }
 
-bool StopClient(uint32_t pid) {
-  const Handle stop = OpenClientEvent(L"Stop", pid, EVENT_MODIFY_STATE);
-  return stop && SetEvent(stop.get());
+namespace {
+bool SetClientEvent(const wchar_t* name, uint32_t pid) {
+  const Handle event = OpenClientEvent(name, pid, EVENT_MODIFY_STATE);
+  return event && SetEvent(event.get());
 }
+}  // namespace
+
+bool StopClient(uint32_t pid) { return SetClientEvent(L"Stop", pid); }
+
+bool AskToHost(uint32_t pid) { return SetClientEvent(L"Host", pid); }
 
 }  // namespace remuda

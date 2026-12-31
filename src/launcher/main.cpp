@@ -21,16 +21,20 @@ std::filesystem::path OwnFolder() {
 int wmain(int argc, wchar_t** argv) {
   bool waitOnly = false;
   bool stop = false;
+  bool host = false;
   for (int i = 1; i < argc; ++i) {
     const std::wstring_view argument = argv[i];
     if (argument == L"--wait-only") {
       waitOnly = true;
     } else if (argument == L"--stop") {
       stop = true;
+    } else if (argument == L"--host") {
+      host = true;
     } else {
       std::puts(
-          "usage: remuda-launch [--wait-only] [--stop]\n"
+          "usage: remuda-launch [--wait-only | --host | --stop]\n"
           "  --wait-only  wait for a game that you start yourself\n"
+          "  --host       host a session in the running game; needs remuda-server\n"
           "  --stop       take Remuda's hooks out of the running game");
       return remuda::kFailed;
     }
@@ -53,7 +57,9 @@ int wmain(int argc, wchar_t** argv) {
 
   const UINT codePage = GetConsoleOutputCP();
   SetConsoleOutputCP(CP_UTF8);
-  const int code = stop ? remuda::RunStop(options) : remuda::RunLauncher(options);
+  const int code = stop   ? remuda::RunStop(options)
+                   : host ? remuda::RunHost(options)
+                          : remuda::RunLauncher(options);
   SetConsoleOutputCP(codePage);
   return code;
 }

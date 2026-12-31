@@ -46,13 +46,16 @@ struct ClientConfig {
   std::filesystem::path logFile;
   HANDLE ready = nullptr;
   HANDLE stop = nullptr;
+  // Set once for every request to host. Resets itself.
+  HANDLE host = nullptr;
   std::chrono::milliseconds tickEvery{10'000};
   std::chrono::milliseconds settle{1'000};
   uint16_t relayPort = kGamePort;
 };
 
 // Checks the sites, hooks them, connects to the relay, and logs until `stop` is set. The game's
-// packets to and from Remuda players go through the relay. Nothing else the game does changes.
+// packets to and from Remuda players go through the relay, and when `host` is set the game is
+// asked to host a session. Nothing else the game does changes.
 void RunClient(const ClientConfig& config);
 
 }  // namespace remuda

@@ -252,6 +252,21 @@ TEST_CASE("stop asks a loaded client to take its hooks out") {
   CloseHandle(stop);
 }
 
+TEST_CASE("host asks a loaded client to host") {
+  GameFolder game(L"RemudaHost");
+  Launch launch(game);
+  CHECK(RunHost(launch.options) == kNotLoaded);
+  auto process = game.Start();
+  CHECK(RunHost(launch.options) == kNotLoaded);
+  CHECK(launch.Said("Remuda is not loaded."));
+
+  const auto name = L"Local\\RemudaHost-" + std::to_wstring(process->Pid());
+  HANDLE host = CreateEventW(nullptr, FALSE, FALSE, name.c_str());
+  CHECK(RunHost(launch.options) == kLoaded);
+  CHECK(WaitForSingleObject(host, 0) == WAIT_OBJECT_0);
+  CloseHandle(host);
+}
+
 TEST_CASE("the client's log decides the answer once it says it is ready") {
   GameFolder game(L"RemudaAnswer");
   auto process = game.Start();

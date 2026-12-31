@@ -49,6 +49,17 @@ void SessionBridge::Arm() {
 void SessionBridge::Disarm() {
   std::lock_guard lock(mutex_);
   stage_ = Stage::Idle;
+  session_ = nullptr;
+}
+
+SessionBridge::Stage SessionBridge::CurrentStage() const {
+  std::lock_guard lock(mutex_);
+  return stage_;
+}
+
+void* SessionBridge::Session() const {
+  std::lock_guard lock(mutex_);
+  return session_;
 }
 
 uint64_t SessionBridge::OnDoCmd(void* innerSession, void* request, DoCmdFn original) {
@@ -87,7 +98,13 @@ uint64_t SessionBridge::OnSessionHost(void* session, void* player, int mode, int
   }
   const uint64_t result = original(session, player, changed ? kOfflineMode : mode, publicSlots,
                                    privateSlots, attributes, flags, data, size, status);
-  if (changed && static_cast<uint8_t>(result) == 0) Disarm();
+  if (!changed) return result;
+  if (static_cast<uint8_t>(result) == 0) {
+    Disarm();
+  } else {
+    std::lock_guard lock(mutex_);
+    session_ = session;
+  }
   return result;
 }
 
@@ -111,8 +128,9 @@ void SessionBridge::Finish(bool success) {
   if (present) {
     SetStatus(request_ + kPlatformStatus, success ? kSucceeded : kFailed, success ? 0 : -1);
   }
-  const bool hosted = stage_ == Stage::Hosting && success && present;
-  stage_ = hosted ? Stage::Hosted : Stage::Idle;
+  const bool succeeded = present && success;
+  if (!succeeded) session_ = nullptr;
+  stage_ = succeeded && stage_ == Stage::Hosting ? Stage::Hosted : Stage::Idle;
 }
 
 }  // namespace remuda
