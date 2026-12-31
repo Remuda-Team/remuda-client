@@ -39,5 +39,5 @@ No protection reacted in any run. The game's online check was not answered.
 - After the server stops, the game must be restarted before it can host again.
 - `--stop` leaves the game's multiplayer system on. Without Remuda the crash after a death can come back, so restart the game after stopping.
 - If the game itself stops multiplayer while it is loading, it may not notice there is something to stop. This was not seen.
-- After these runs a review led to changes in how Remuda stops and how it logs crashes. Those have automatic tests, but have not run in the game yet.
+- After these runs a review led to changes in how Remuda stops and how it logs crashes. A shorter run on commit `52d4fde` followed: six deaths while hosting with no crash, and the session held. Remuda was stopped during the last of those loads. It kept multiplayer hidden until the load ended 2.2 seconds later, then put it back, and the game carried on.
 - The crash logs from these tests contain pieces of the game's memory. Do not share them. Remuda no longer logs that unless asked to; see the README.
