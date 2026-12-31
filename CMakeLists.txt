@@ -30,9 +30,20 @@ target_include_directories(remuda_options INTERFACE "${CMAKE_SOURCE_DIR}/src")
 add_library(remuda_core STATIC src/core/build_id.cpp)
 target_link_libraries(remuda_core PUBLIC remuda_options PRIVATE bcrypt)
 
+add_library(remuda_net STATIC
+  src/net/relay_client.cpp src/net/udp_socket.cpp src/net/wire.cpp)
+target_link_libraries(remuda_net PUBLIC remuda_options PRIVATE ws2_32)
+
+add_library(remuda_server_lib STATIC src/server/relay.cpp src/server/run_relay.cpp)
+target_link_libraries(remuda_server_lib PUBLIC remuda_net)
+
+add_executable(remuda-server src/server/main.cpp)
+target_link_libraries(remuda-server PRIVATE remuda_server_lib bcrypt)
+
 add_library(remuda_client_lib STATIC
-  src/client/client.cpp src/client/hook_set.cpp src/client/hook_sites.cpp src/client/log.cpp)
-target_link_libraries(remuda_client_lib PUBLIC remuda_core PRIVATE minhook)
+  src/client/client.cpp src/client/fault_log.cpp src/client/hook_set.cpp src/client/hook_sites.cpp src/client/log.cpp src/client/packet_bridge.cpp
+  src/client/host_trigger.cpp src/client/loading_guard.cpp src/client/session_bridge.cpp src/client/test_kill.cpp)
+target_link_libraries(remuda_client_lib PUBLIC remuda_core remuda_net PRIVATE minhook)
 
 add_library(remuda_client SHARED src/client/dllmain.cpp)
 target_link_libraries(remuda_client PRIVATE remuda_client_lib)
@@ -47,18 +58,29 @@ add_dependencies(remuda-launch remuda_client)
 enable_testing()
 add_executable(dummy_game WIN32 tests/dummy_game.cpp)
 target_link_libraries(dummy_game PRIVATE remuda_options)
-set(TEST_PARTS build_id client hook_set hook_sites launcher)
+set(TEST_PARTS build_id client fault_log hook_set hook_sites host_trigger launcher loading_guard packet_bridge relay relay_client relay_soak session_bridge test_kill udp_socket wire)
 list(TRANSFORM TEST_PARTS REPLACE "(.+)" "tests/\\1_test.cpp" OUTPUT_VARIABLE TEST_FILES)
-add_executable(remuda_tests tests/main.cpp tests/support.cpp ${TEST_FILES})
+add_executable(remuda_tests tests/main.cpp tests/support.cpp tests/lossy_link.cpp ${TEST_FILES})
 target_link_libraries(remuda_tests PRIVATE
-  remuda_client_lib remuda_launcher_lib doctest::doctest)
+  remuda_client_lib remuda_launcher_lib remuda_server_lib doctest::doctest)
 add_library(fake_client SHARED tests/fake_client.cpp)
 target_link_libraries(fake_client PRIVATE remuda_options)
 add_dependencies(remuda_tests remuda_client dummy_game fake_client)
 # One test per file, so that they can run side by side.
 foreach(part IN LISTS TEST_PARTS)
-  add_test(NAME ${part} COMMAND remuda_tests "--source-file=*${part}_test.cpp")
+  if(NOT part MATCHES "^(launcher|client)$")
+    add_test(NAME ${part} COMMAND remuda_tests "--source-file=*tests?${part}_test.cpp")
+  endif()
 endforeach()
+# These mostly wait, so they are split in two. Together they are everything.
+add_test(NAME client_hosting COMMAND remuda_tests
+  "--source-file=*tests?client_test.cpp" "--test-case=asked to host*")
+add_test(NAME client_other COMMAND remuda_tests
+  "--source-file=*tests?client_test.cpp" "--test-case-exclude=asked to host*")
+add_test(NAME launcher_steps COMMAND remuda_tests
+  "--source-file=*launcher_test.cpp" "--test-case=the launcher*")
+add_test(NAME launcher_other COMMAND remuda_tests
+  "--source-file=*launcher_test.cpp" "--test-case-exclude=the launcher*")
 
 add_test(NAME client_locked COMMAND remuda_tests --no-skip "--test-case=locked:*")
 set_tests_properties(client_locked PROPERTIES
@@ -84,3 +106,6 @@ set_tests_properties(launcher_explains_unknown_options PROPERTIES
   PASS_REGULAR_EXPRESSION "usage: remuda-launch")
 add_test(NAME snapshot
   COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_SOURCE_DIR}/tests/snapshot_test.ps1)
+add_test(NAME server_explains_bad_options COMMAND remuda-server --port 70000)
+set_tests_properties(server_explains_bad_options PROPERTIES
+  PASS_REGULAR_EXPRESSION "usage: remuda-server")
