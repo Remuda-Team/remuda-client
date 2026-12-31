@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <utility>
 
 namespace remuda {
 namespace {
@@ -31,6 +32,43 @@ void AppendHex(FaultText& text, uint64_t value) {
   Append(text, {digits + first, sizeof(digits) - first});
 }
 
+void AppendPlace(FaultText& text, uint64_t place, std::span<const uint8_t> image) {
+  const auto start = reinterpret_cast<uint64_t>(image.data());
+  if (place >= start && place - start < image.size()) {
+    Append(text, "game+");
+    AppendHex(text, place - start);
+  } else {
+    AppendHex(text, place);
+  }
+}
+
+// Follows the chain of calls outwards. It works on a copy, so the game notices nothing. The stack
+// may be damaged, so it stops at the first thing that cannot be read.
+size_t FindCalls(CONTEXT context, std::span<uint64_t> calls) {
+  size_t count = 0;
+  __try {
+    while (count < calls.size() && context.Rip != 0) {
+      calls[count++] = context.Rip;
+      DWORD64 module = 0;
+      if (auto* function = RtlLookupFunctionEntry(context.Rip, &module, nullptr)) {
+        void* data = nullptr;
+        DWORD64 frame = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, module, context.Rip, function, &context, &data, &frame,
+                         nullptr);
+      } else {
+        // A function that changes nothing on the stack: the way back is on top of it.
+        context.Rip = *reinterpret_cast<const DWORD64*>(context.Rsp);
+        context.Rsp += sizeof(DWORD64);
+      }
+    }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+  return count;
+}
+
+// Set while this thread is describing a crash, so that a crash in here is not described too.
+thread_local bool describing = false;
+
 // Programs also use exceptions for ordinary things, such as C++ errors and thread names.
 bool UsuallyACrash(DWORD code) {
   switch (code) {
@@ -46,10 +84,22 @@ bool UsuallyACrash(DWORD code) {
 
 LONG CALLBACK OnException(EXCEPTION_POINTERS* info) {
   const HANDLE file = logFile;
-  if (file != INVALID_HANDLE_VALUE && UsuallyACrash(info->ExceptionRecord->ExceptionCode) &&
-      faults.fetch_add(1) < kMaxFaults) {
-    WriteLine(file, FormatFault(*info->ExceptionRecord, {imageStart.load(), imageSize}).Text());
+  const DWORD code = info->ExceptionRecord->ExceptionCode;
+  if (file == INVALID_HANDLE_VALUE || describing || !UsuallyACrash(code) ||
+      faults.fetch_add(1) >= kMaxFaults) {
+    return EXCEPTION_CONTINUE_SEARCH;
   }
+  describing = true;
+  const std::span<const uint8_t> image(imageStart.load(), imageSize);
+  WriteLine(file, FormatFault(*info->ExceptionRecord, image).Text());
+  // The rest needs more room than is left after this one.
+  if (code != EXCEPTION_STACK_OVERFLOW) {
+    WriteLine(file, FormatRegisters(*info->ContextRecord).Text());
+    uint64_t calls[kMaxCalls];
+    const size_t count = FindCalls(*info->ContextRecord, calls);
+    WriteLine(file, FormatCalls({calls, count}, image).Text());
+  }
+  describing = false;
   return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -60,19 +110,35 @@ FaultText FormatFault(const EXCEPTION_RECORD& record, std::span<const uint8_t> i
   Append(text, "exception code=");
   AppendHex(text, record.ExceptionCode);
   Append(text, " at=");
-  const auto place = reinterpret_cast<uint64_t>(record.ExceptionAddress);
-  const auto start = reinterpret_cast<uint64_t>(image.data());
-  if (place >= start && place - start < image.size()) {
-    Append(text, "game+");
-    AppendHex(text, place - start);
-  } else {
-    AppendHex(text, place);
-  }
+  AppendPlace(text, reinterpret_cast<uint64_t>(record.ExceptionAddress), image);
   if (record.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record.NumberParameters >= 2) {
     const ULONG_PTR access = record.ExceptionInformation[0];
     Append(text, access == 0 ? " access=read" : access == 1 ? " access=write" : " access=execute");
     Append(text, " address=");
     AppendHex(text, record.ExceptionInformation[1]);
+  }
+  return text;
+}
+
+FaultText FormatRegisters(const CONTEXT& context) {
+  const std::pair<std::string_view, uint64_t> registers[] = {
+      {" rax=", context.Rax}, {" rcx=", context.Rcx}, {" rdx=", context.Rdx}, {" r8=", context.R8},
+      {" r9=", context.R9},   {" r10=", context.R10}, {" r11=", context.R11}};
+  FaultText text;
+  Append(text, "registers");
+  for (const auto& [name, value] : registers) {
+    Append(text, name);
+    AppendHex(text, value);
+  }
+  return text;
+}
+
+FaultText FormatCalls(std::span<const uint64_t> calls, std::span<const uint8_t> image) {
+  FaultText text;
+  Append(text, "calls");
+  for (const uint64_t call : calls) {
+    Append(text, " ");
+    AppendPlace(text, call, image);
   }
   return text;
 }

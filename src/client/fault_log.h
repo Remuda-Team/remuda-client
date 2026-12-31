@@ -15,12 +15,18 @@ namespace remuda {
 
 // Text on the stack, because memory may not be usable during a crash.
 struct FaultText {
-  char buffer[160] = {};
+  char buffer[400] = {};
   size_t size = 0;
   std::string_view Text() const { return {buffer, size}; }
 };
 // The kind of the exception and its place. `image` is the game's program in memory.
 FaultText FormatFault(const EXCEPTION_RECORD& record, std::span<const uint8_t> image);
+
+// The numbers the processor was working with.
+FaultText FormatRegisters(const CONTEXT& context);
+// The functions that were running, the innermost first.
+constexpr size_t kMaxCalls = 20;
+FaultText FormatCalls(std::span<const uint64_t> calls, std::span<const uint8_t> image);
 
 // Logs the first few exceptions that usually mean a crash. `log` must stay open until
 // StopWatchingFaults.

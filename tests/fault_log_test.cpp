@@ -2,6 +2,8 @@
 
 #include <doctest/doctest.h>
 
+#include <sstream>
+
 #include "support.h"
 
 using namespace remuda;
@@ -50,6 +52,28 @@ TEST_CASE("a crash is described by its kind and its place in the game") {
         "exception code=0xc000001d at=0x1234");
 }
 
+TEST_CASE("the calls that led to a crash are listed by their place in the game") {
+  std::vector<uint8_t> image(0x100);
+  const auto start = reinterpret_cast<uint64_t>(image.data());
+  const uint64_t calls[] = {start + 0x10, 0x1234, start + 0xff};
+  CHECK(FormatCalls(calls, image).Text() == "calls game+0x10 0x1234 game+0xff");
+  CHECK(FormatCalls({}, image).Text() == "calls");
+  // The longest list still fits in one line.
+  const std::vector<uint64_t> many(kMaxCalls, 0x7fffffffffff);
+  CHECK(FormatCalls(many, image).Text().ends_with(" 0x7fffffffffff"));
+
+  CONTEXT context{};
+  context.Rax = 1;
+  context.Rcx = 2;
+  context.Rdx = 3;
+  context.R8 = 4;
+  context.R9 = 5;
+  context.R10 = 6;
+  context.R11 = 0xab;
+  CHECK(FormatRegisters(context).Text() ==
+        "registers rax=0x1 rcx=0x2 rdx=0x3 r8=0x4 r9=0x5 r10=0x6 r11=0xab");
+}
+
 TEST_CASE("crashes are logged and always passed on") {
   TempFolder folder(L"fault");
   const auto file = folder.Path() / "client.log";
@@ -59,23 +83,35 @@ TEST_CASE("crashes are logged and always passed on") {
 
   WatchFaults(log, {});
   CHECK(Raise(kReadError));
-  REQUIRE(ReadLines(file).size() == 1);
-  CHECK(ReadLines(file)[0].starts_with("exception code=0xc0000005 at=0x"));
-  CHECK(ReadLines(file)[0].ends_with(" access=read address=0x8"));
+  auto lines = ReadLines(file);
+  REQUIRE(lines.size() == 3);
+  CHECK(lines[0].starts_with("exception code=0xc0000005 at=0x"));
+  CHECK(lines[0].ends_with(" access=read address=0x8"));
+  CHECK(lines[1].starts_with("registers rax="));
+  // The test program itself is in the list: it called the function that crashed.
+  const auto program = reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
+  CHECK(lines[2].starts_with("calls 0x"));
+  bool found = false;
+  std::istringstream calls(lines[2].substr(6));
+  for (std::string call; calls >> call;) {
+    const uint64_t place = std::stoull(call, nullptr, 16);
+    found = found || (place > program && place < program + 0x1000000);
+  }
+  CHECK(found);
   // Programs use exceptions for ordinary things too. Those are not logged.
   CHECK(Raise(0xe06d7363));
   CHECK(Raise(0x406d1388));
-  CHECK(ReadLines(file).size() == 1);
+  CHECK(ReadLines(file).size() == 3);
 
   // A program that keeps failing does not fill the disk.
   for (int i = 0; i < 50; ++i) CHECK(Raise(kReadError));
-  CHECK(ReadLines(file).size() == 8);
+  CHECK(ReadLines(file).size() == 24);
 
   StopWatchingFaults();
   WatchFaults(log, {});
   CHECK(Raise(kReadError));
-  CHECK(ReadLines(file).size() == 9);
+  CHECK(ReadLines(file).size() == 27);
   StopWatchingFaults();
   CHECK(Raise(kReadError));
-  CHECK(ReadLines(file).size() == 9);
+  CHECK(ReadLines(file).size() == 27);
 }

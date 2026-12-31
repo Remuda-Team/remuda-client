@@ -21,7 +21,7 @@ void Log::Line(std::string_view text) {
 
 void WriteLine(HANDLE file, std::string_view text) {
   DWORD written = 0;
-  char shortLine[256];
+  char shortLine[512];
   if (text.size() < sizeof(shortLine)) {
     text.copy(shortLine, text.size());
     shortLine[text.size()] = '\n';
