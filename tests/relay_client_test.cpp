@@ -5,7 +5,7 @@
 #include <memory>
 
 #include "client/game_address.h"
-#include "server/run_relay.h"
+#include "local_server.h"
 #include "support.h"
 
 using namespace remuda;
@@ -15,29 +15,6 @@ namespace {
 using Bytes = std::vector<uint8_t>;
 
 constexpr RelayClient::Timing kFast{20ms, 50ms, 300ms};
-
-// The real relay, on a free port.
-class LocalServer {
- public:
-  explicit LocalServer(uint16_t port = 0) : socket_(UdpSocket::Open(port)) {
-    REQUIRE(socket_);
-    thread_ = std::thread([this] { RunRelay(*socket_, relay_, stop_); });
-  }
-  ~LocalServer() { Stop(); }
-  void Stop() {
-    stop_ = true;
-    if (thread_.joinable()) thread_.join();
-    socket_.reset();
-  }
-  uint16_t Port() const { return socket_->Port(); }
-
- private:
-  std::optional<UdpSocket> socket_;
-  uint64_t token_ = 500;
-  Relay relay_{[this] { return ++token_; }};
-  std::atomic<bool> stop_ = false;
-  std::thread thread_;
-};
 
 std::vector<Received> TakeEventually(RelayClient& client, size_t count) {
   std::vector<Received> all;
@@ -53,7 +30,9 @@ TEST_CASE("addresses round trip, and other addresses are not ours") {
   for (int id : {1, 255, 256, 65535}) {
     CHECK(ToPlayerId(ToGameAddress(static_cast<uint16_t>(id))) == id);
   }
-  CHECK(ToGameAddress(0x0102) == GameAddress{0x0A520102, 29210});
+  CHECK(ToGameAddress(0x0102).ip == 0x0A520102);
+  CHECK(ToGameAddress(0x0102).port == 29210);
+  CHECK(ToPlayerId({0x0A520102, 29210, 0xffff}) == 0x0102);  // the game's padding can be anything
   CHECK_FALSE(ToPlayerId({0xC0A80001, 29210}).has_value());  // a home network
   CHECK_FALSE(ToPlayerId({0x0A520001, 29211}).has_value());  // another port
   CHECK_FALSE(ToPlayerId({0x0A520000, 29210}).has_value());  // nobody

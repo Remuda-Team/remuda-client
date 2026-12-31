@@ -15,7 +15,10 @@ struct HookSite {
   std::array<uint8_t, 16> expected;
 };
 
-// The sites for the supported build: pre_update, send_packet, unpack.
+// Where each site is in the list, here and in the tests.
+enum SiteIndex : size_t { kPreUpdate, kSendPacket, kUnpack, kReceive, kSiteCount };
+
+// The sites for the supported build, in the order of SiteIndex.
 std::span<const HookSite> Sites();
 
 // Names of the sites whose bytes differ from what is expected. `image` is the program as it is

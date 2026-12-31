@@ -5,6 +5,7 @@
 
 #include "client/hook_set.h"
 #include "client/log.h"
+#include "client/packet_bridge.h"
 
 namespace remuda {
 namespace {
@@ -12,25 +13,35 @@ namespace {
 std::atomic<uint64_t> preUpdateCalls;
 std::atomic<uint64_t> sendPacketCalls;
 std::atomic<uint64_t> unpackCalls;
+std::atomic<uint64_t> receiveCalls;
+
+// Null when Remuda is not running. Then every call just goes to the game.
+std::atomic<PacketBridge*> packetBridge;
 
 using PreUpdateFn = uint64_t (*)(void* self);
-using SendPacketFn = uint64_t (*)(void* self, void* address, void* packet, uint32_t extra);
-using UnpackFn = uint64_t (*)(void* self, void* address, void* data, uint32_t length);
 PreUpdateFn originalPreUpdate;
-SendPacketFn originalSendPacket;
-UnpackFn originalUnpack;
+PacketBridge::SendPacketFn originalSendPacket;
+PacketBridge::UnpackFn originalUnpack;
+PacketBridge::ReceiveFn originalReceive;
 
 uint64_t OnPreUpdate(void* self) {
   preUpdateCalls.fetch_add(1, std::memory_order_relaxed);
   return originalPreUpdate(self);
 }
-uint64_t OnSendPacket(void* self, void* address, void* packet, uint32_t extra) {
+uint64_t OnSendPacket(void* self, const GameAddress* to, const uint8_t* packet, uint32_t extra) {
   sendPacketCalls.fetch_add(1, std::memory_order_relaxed);
-  return originalSendPacket(self, address, packet, extra);
+  PacketBridge* bridge = packetBridge;
+  return bridge ? bridge->OnSendPacket(self, to, packet, extra, originalSendPacket)
+                : originalSendPacket(self, to, packet, extra);
 }
-uint64_t OnUnpack(void* self, void* address, void* data, uint32_t length) {
+uint64_t OnUnpack(void* self, const GameAddress* from, const uint8_t* data, uint32_t length) {
   unpackCalls.fetch_add(1, std::memory_order_relaxed);
-  return originalUnpack(self, address, data, length);
+  return originalUnpack(self, from, data, length);
+}
+uint64_t OnReceive(void* self) {
+  receiveCalls.fetch_add(1, std::memory_order_relaxed);
+  PacketBridge* bridge = packetBridge;
+  return bridge ? bridge->OnReceive(self, originalReceive, OnUnpack) : originalReceive(self);
 }
 
 // Where the game keeps the objects a session will need. See note 07, section 5.
@@ -76,14 +87,20 @@ bool Start(const ClientConfig& config, HookSet& hooks, Log& log) {
   const auto at = [&](size_t i) {
     return const_cast<uint8_t*>(config.image.data()) + config.sites[i].rva;
   };
+  const auto hook = [&](SiteIndex site, auto* detour, auto*& original) {
+    return HookRequest{at(site), reinterpret_cast<void*>(detour),
+                       reinterpret_cast<void**>(&original)};
+  };
   const HookRequest requests[] = {
-      {at(0), reinterpret_cast<void*>(OnPreUpdate), reinterpret_cast<void**>(&originalPreUpdate)},
-      {at(1), reinterpret_cast<void*>(OnSendPacket), reinterpret_cast<void**>(&originalSendPacket)},
-      {at(2), reinterpret_cast<void*>(OnUnpack), reinterpret_cast<void**>(&originalUnpack)},
+      hook(kPreUpdate, OnPreUpdate, originalPreUpdate),
+      hook(kSendPacket, OnSendPacket, originalSendPacket),
+      hook(kUnpack, OnUnpack, originalUnpack),
+      hook(kReceive, OnReceive, originalReceive),
   };
   preUpdateCalls = 0;
   sendPacketCalls = 0;
   unpackCalls = 0;
+  receiveCalls = 0;
   if (!hooks.Install(requests)) {
     const int removed = hooks.Remove() ? 1 : 0;
     log.Line(std::format("refused hooks={} removed={}", hooks.Error(), removed));
@@ -96,8 +113,11 @@ bool Start(const ClientConfig& config, HookSet& hooks, Log& log) {
 }  // namespace
 
 std::string FormatTick(const Tick& tick) {
-  return std::format("tick t={} pre_update={} send_packet={} unpack={} intact={}", tick.seconds,
-                     tick.preUpdate, tick.sendPacket, tick.unpack, tick.intact ? 1 : 0);
+  return std::format(
+      "tick t={} pre_update={} send_packet={} unpack={} receive={} player={} relayed_out={} "
+      "relayed_in={} intact={}",
+      tick.seconds, tick.preUpdate, tick.sendPacket, tick.unpack, tick.receive, tick.player,
+      tick.relayedOut, tick.relayedIn, tick.intact ? 1 : 0);
 }
 
 std::string FormatProbe(const Probe& probe) {
@@ -129,8 +149,14 @@ Probe ReadProbe(std::span<const uint8_t> image) {
 void RunClient(const ClientConfig& config) {
   using Clock = std::chrono::steady_clock;
   Log log(config.logFile);
+  RelayClient relay;
+  PacketBridge bridge(relay);
   HookSet hooks;
   const bool started = Start(config, hooks, log);
+  if (started) {
+    packetBridge = &bridge;
+    relay.Start(config.relayPort);
+  }
   SetEvent(config.ready);
   if (!started) return;
 
@@ -140,22 +166,37 @@ void RunClient(const ClientConfig& config) {
   };
   const auto wait = static_cast<DWORD>(config.tickEvery.count());
   bool intact = true;
+  const auto stopHooks = [&] {
+    const bool removed = hooks.Remove();
+    packetBridge = nullptr;
+    relay.Stop();
+    return removed;
+  };
   // Something in the game undid a hook. Say so, take out the rest, and never put them back.
   const auto reportChange = [&] {
     const auto when = seconds();
-    log.Line(std::format("HOOK_CHANGED t={} removed={}", when, hooks.Remove() ? 1 : 0));
+    log.Line(std::format("HOOK_CHANGED t={} removed={}", when, stopHooks() ? 1 : 0));
   };
 
   for (int count = 1; intact && WaitForSingleObject(config.stop, wait) == WAIT_TIMEOUT; ++count) {
     intact = hooks.Intact();
-    log.Line(FormatTick({seconds(), preUpdateCalls, sendPacketCalls, unpackCalls, intact}));
+    log.Line(FormatTick({.seconds = seconds(),
+                         .preUpdate = preUpdateCalls,
+                         .sendPacket = sendPacketCalls,
+                         .unpack = unpackCalls,
+                         .receive = receiveCalls,
+                         .player = relay.Id(),
+                         .relayedOut = bridge.RelayedOut(),
+                         .relayedIn = bridge.RelayedIn(),
+                         .intact = intact}));
     if (count % 6 == 0) log.Line(FormatProbe(ReadProbe(config.image)));
     if (!intact) reportChange();
   }
 
   WaitForSingleObject(config.stop, INFINITE);
   if (intact && !hooks.Intact()) reportChange();
-  const bool removed = hooks.Remove();
+  const bool removed = stopHooks();
+  // A game thread may still be using the bridge, so it must outlive this wait.
   Sleep(static_cast<DWORD>(config.settle.count()));
   log.Line(std::format("stop removed={}", removed ? 1 : 0));
 }

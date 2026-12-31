@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 
+#include "client/game_address.h"
 #include "client/hook_sites.h"
 
 namespace remuda {
@@ -17,6 +18,10 @@ struct Tick {
   uint64_t preUpdate = 0;
   uint64_t sendPacket = 0;
   uint64_t unpack = 0;
+  uint64_t receive = 0;
+  int player = 0;  // our ID on the relay, 0 when not connected
+  uint64_t relayedOut = 0;
+  uint64_t relayedIn = 0;
   bool intact = false;
 };
 std::string FormatTick(const Tick& tick);
@@ -36,16 +41,18 @@ Probe ReadProbe(std::span<const uint8_t> image);
 
 struct ClientConfig {
   std::span<const uint8_t> image;
-  // Must be in the order pre_update, send_packet, unpack.
+  // Must be in the order of SiteIndex.
   std::span<const HookSite> sites;
   std::filesystem::path logFile;
   HANDLE ready = nullptr;
   HANDLE stop = nullptr;
   std::chrono::milliseconds tickEvery{10'000};
   std::chrono::milliseconds settle{1'000};
+  uint16_t relayPort = kGamePort;
 };
 
-// Checks the sites, hooks them, and logs until `stop` is set. Changes nothing the game does.
+// Checks the sites, hooks them, connects to the relay, and logs until `stop` is set. The game's
+// packets to and from Remuda players go through the relay. Nothing else the game does changes.
 void RunClient(const ClientConfig& config);
 
 }  // namespace remuda
