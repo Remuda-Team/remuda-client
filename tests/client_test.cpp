@@ -2,8 +2,6 @@
 
 #include <doctest/doctest.h>
 
-#include <format>
-
 #include <cstring>
 #include <fstream>
 #include <thread>
@@ -103,10 +101,6 @@ class RunningClient {
                         .relayPort = relayPort};
     log_ = config.logFile;
     std::ofstream(folder_.Path() / "a file") << "x";
-    if (logFolder == "watched") {
-      std::filesystem::create_directories(log_.parent_path());
-      std::ofstream(log_.parent_path() / "find-damage.txt") << "x";
-    }
     thread_ = std::thread([config] { RunClient(config); });
     REQUIRE(WaitForSingleObject(ready_, 5000) == WAIT_OBJECT_0);
   }
@@ -395,25 +389,6 @@ TEST_CASE("the log says when the game ends by itself, but only while Remuda runs
   client.Stop();
   LogGameExit();
   CHECK(CountStarting(client.Lines(), "game exit") == 1);
-}
-
-TEST_CASE("the search for damaged memory runs only when its file is there") {
-  FakeGame game;
-  // A page of the game's data, with an address in the game whose lower half is gone.
-  auto* data = static_cast<uint64_t*>(
-      VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-  REQUIRE(data);
-  data[100] = reinterpret_cast<uint64_t>(game.Image().data()) & 0xffffffff00000000;
-  {
-    RunningClient client(game, kFakeSites, 20ms, "watched");
-    CHECK(client.EventuallyLogs("damage watch on"));
-    CHECK(client.EventuallyLogs(
-        std::format("memory damage from={:#x} ", reinterpret_cast<uint64_t>(data + 100) - 64)));
-  }
-  RunningClient client(game, kFakeSites);
-  CHECK(client.EventuallyLogs("tick "));
-  CHECK_FALSE(client.HasLogged("damage"));
-  VirtualFree(data, 0, MEM_RELEASE);
 }
 
 TEST_CASE("one different byte means nothing is hooked") {

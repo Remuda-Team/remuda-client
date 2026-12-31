@@ -3,9 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <format>
-#include <thread>
 
-#include "client/damage_watch.h"
 #include "client/fault_log.h"
 #include "client/game_memory.h"
 #include "client/hook_set.h"
@@ -213,22 +211,6 @@ void RunClient(const ClientConfig& config) {
   const auto seconds = [&] {
     return std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - begin).count();
   };
-  // For finding a fault, not for normal use: see damage_watch.h. It has its own thread, because
-  // going through all memory takes a while.
-  std::jthread damageThread;
-  if (std::error_code error;
-      std::filesystem::exists(config.logFile.parent_path() / "find-damage.txt", error)) {
-    log.Line("damage watch on");
-    damageThread = std::jthread([&](std::stop_token stop) {
-      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
-      DamageWatch watch(config.image, say);
-      while (!stop.stop_requested()) {
-        watch.Check(seconds());
-        Sleep(100);
-      }
-    });
-  }
-
   bool intact = true;
   const auto stopHooks = [&] {
     // The game may be waiting for an answer from us, and only its next frame can give it one.
