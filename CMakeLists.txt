@@ -30,13 +30,21 @@ target_include_directories(remuda_options INTERFACE "${CMAKE_SOURCE_DIR}/src")
 add_library(remuda_core STATIC src/core/build_id.cpp)
 target_link_libraries(remuda_core PUBLIC remuda_options PRIVATE bcrypt)
 
-add_library(remuda_client_lib STATIC src/client/hook_set.cpp src/client/hook_sites.cpp)
+add_library(remuda_client_lib STATIC
+  src/client/client.cpp src/client/hook_set.cpp src/client/hook_sites.cpp src/client/log.cpp)
 target_link_libraries(remuda_client_lib PUBLIC remuda_core PRIVATE minhook)
 
+add_library(remuda_client SHARED src/client/dllmain.cpp)
+target_link_libraries(remuda_client PRIVATE remuda_client_lib)
+
 enable_testing()
+add_executable(dummy_game WIN32 tests/dummy_game.cpp)
+target_link_libraries(dummy_game PRIVATE remuda_options)
 add_executable(remuda_tests
-  tests/main.cpp tests/build_id_test.cpp tests/hook_set_test.cpp tests/hook_sites_test.cpp)
+  tests/main.cpp tests/support.cpp tests/build_id_test.cpp tests/client_test.cpp
+  tests/hook_set_test.cpp tests/hook_sites_test.cpp)
 target_link_libraries(remuda_tests PRIVATE remuda_client_lib doctest::doctest)
+add_dependencies(remuda_tests remuda_client dummy_game)
 add_test(NAME remuda_tests COMMAND remuda_tests)
 
 find_package(Git REQUIRED)
