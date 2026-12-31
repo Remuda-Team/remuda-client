@@ -75,16 +75,8 @@ uint64_t OnSessionHost(void* session, void* player, int mode, int publicSlots, i
                                        attributes, flags, data, size, status);
 }
 
-const char* Name(SessionBridge::Stage stage) {
-  switch (stage) {
-    case SessionBridge::Stage::Idle: return "idle";
-    case SessionBridge::Stage::Armed: return "armed";
-    case SessionBridge::Stage::Hosting: return "hosting";
-    case SessionBridge::Stage::Hosted: return "hosted";
-    case SessionBridge::Stage::Joining: return "joining";
-  }
-  return "unknown";
-}
+// How long to wait for one more frame before the hooks come out.
+constexpr auto kLastFrame = std::chrono::seconds(1);
 
 // How the session we asked for is doing. -1 means it is gone or could not be read.
 std::string FormatSession(const Bridges& running) {
@@ -187,10 +179,11 @@ Probe ReadProbe(std::span<const uint8_t> image) {
 void RunClient(const ClientConfig& config) {
   using Clock = std::chrono::steady_clock;
   Log log(config.logFile);
-  RelayClient relay;
+  const auto say = [&log](const std::string& line) { log.Line(line); };
+  RelayClient relay({}, say);
   Bridges running{
       .packets = PacketBridge(relay),
-      .session = SessionBridge(relay),
+      .session = SessionBridge(relay, say),
       .host = HostTrigger(config.image, FunctionAt<HostTrigger::HostSessionFn>(config, kHostSession),
                           running.session, relay),
       .log = log};
@@ -209,6 +202,12 @@ void RunClient(const ClientConfig& config) {
   };
   bool intact = true;
   const auto stopHooks = [&] {
+    // The game may be waiting for an answer from us, and only its next frame can give it one.
+    running.session.BeginStop();
+    const auto idle = [&] { return running.session.CurrentStage() == SessionBridge::Stage::Idle; };
+    const auto giveUp = Clock::now() + kLastFrame;
+    while (!idle() && Clock::now() < giveUp) Sleep(5);
+    if (!idle()) log.Line("request left waiting");
     const bool removed = hooks.Remove();
     bridges = nullptr;
     relay.Stop();

@@ -69,7 +69,7 @@ add_dependencies(remuda_tests remuda_client dummy_game fake_client)
 # One test per file, so that they can run side by side.
 foreach(part IN LISTS TEST_PARTS)
   if(NOT part STREQUAL "launcher")
-    add_test(NAME ${part} COMMAND remuda_tests "--source-file=*${part}_test.cpp")
+    add_test(NAME ${part} COMMAND remuda_tests "--source-file=*tests?${part}_test.cpp")
   endif()
 endforeach()
 # These mostly wait for other programs, so they are split in two. Together they are everything.

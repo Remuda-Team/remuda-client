@@ -124,6 +124,20 @@ TEST_CASE("arrived packets are given to the game in order, after its own receive
   CHECK(pair.bridge.RelayedIn() == 3);
 }
 
+TEST_CASE("a packet whose own length is impossible never reaches the game") {
+  Pair pair;
+  const Bytes bad[] = {{}, {0}, {0, 0, 0, 0}, {0, 2, 0x40, 0}, {0, 5, 0, 0}, {0xff, 0xff, 0, 0}};
+  for (const Bytes& packet : bad) REQUIRE(pair.other.SendGame(pair.me.Id(), packet));
+  REQUIRE(pair.other.SendGame(pair.me.Id(), Bytes{0, 3, 1, 9}));
+  const auto arrived = [&] { return !unpacked.empty() && unpacked.back() == Bytes{0, 3, 1, 9}; };
+  REQUIRE(Eventually([&] {
+    pair.Receive();
+    return arrived();
+  }));
+  CHECK(unpacked == std::vector<Bytes>{{0, 3, 1, 9}});
+  CHECK(pair.bridge.RelayedIn() == 1);
+}
+
 TEST_CASE("without a relay the game's own function decides") {
   Pair pair;
   const GameAddress to = ToGameAddress(pair.other.Id());

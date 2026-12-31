@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <memory>
+#include <mutex>
 
 #include "client/game_address.h"
 #include "local_server.h"
@@ -137,6 +138,55 @@ TEST_CASE("stopping tells the server, so the session ends for the others") {
   CHECK_FALSE(host.Connected());
   // Far sooner than the server would notice silence.
   CHECK(Eventually([&] { return !guest.Connected(); }, 200ms));
+}
+
+TEST_CASE("the log says when the connection is made and why it ends") {
+  std::mutex mutex;
+  std::vector<std::string> lines;
+  const auto log = [&](const std::string& line) {
+    std::lock_guard lock(mutex);
+    lines.push_back(line);
+  };
+  const auto last = [&]() -> std::string {
+    std::lock_guard lock(mutex);
+    return lines.empty() ? "" : lines.back();
+  };
+  // A server of its own for each connection, so no old message can get in the way.
+  const auto connect = [&](RelayClient& client, UdpSocket& server) {
+    client.Start(server.Port());
+    const auto hello = server.Receive(2s);
+    REQUIRE(hello);
+    return hello->first;
+  };
+  {
+    auto server = UdpSocket::Open(0);
+    RelayClient client(kFast, log);
+    server->Send(connect(client, *server), Encode({Kind::Welcome, 0, 5, 42, {}}));
+    CHECK(Eventually([&] { return last() == "relay connected player=5"; }));
+    CHECK(Eventually([&] { return last() == "relay lost reason=silence"; }));
+  }
+  {
+    auto server = UdpSocket::Open(0);
+    RelayClient client(kFast, log);
+    const Endpoint to = connect(client, *server);
+    server->Send(to, Encode({Kind::Welcome, 0, 6, 43, {}}));
+    server->Send(to, Encode({Kind::Bye, 0, 6, 43, {}}));
+    CHECK(Eventually([&] { return last() == "relay lost reason=closed"; }));
+  }
+  {
+    auto server = UdpSocket::Open(0);
+    RelayClient client(kFast, log);
+    server->Send(connect(client, *server), Encode({Kind::Bye, 0, 0, 0, {}}));
+    CHECK(Eventually([&] { return last() == "relay refused reason=full"; }));
+  }
+  {
+    LocalServer server;
+    RelayClient client(kFast, log);
+    client.Start(server.Port());
+    CHECK(Eventually([&] { return last() == "relay connected player=1"; }));
+  }
+  CHECK(last() == "relay connected player=1");  // stopping by ourselves is not a loss
+  CHECK(lines.size() == 6);
 }
 
 TEST_CASE("messages that are not from our server are ignored") {

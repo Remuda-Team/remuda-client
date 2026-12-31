@@ -1,5 +1,7 @@
 #include "net/relay_client.h"
 
+#include <format>
+
 namespace remuda {
 
 RelayClient::~RelayClient() { Stop(); }
@@ -34,7 +36,10 @@ std::optional<bool> RelayClient::TakeHostAnswer() {
 void RelayClient::Run(uint16_t port) {
   using Clock = std::chrono::steady_clock;
   auto socket = UdpSocket::Open(0);
-  if (!socket) return;
+  if (!socket) {
+    Say("relay refused reason=no_socket");
+    return;
+  }
   const Endpoint server{kLocalhost, port};
   const auto send = [&](Message message) {
     message.sender = id_;
@@ -54,7 +59,10 @@ void RelayClient::Run(uint16_t port) {
         nextHello = now + timing_.retry;
       }
     } else {
-      if (now - lastHeard >= timing_.silence) break;
+      if (now - lastHeard >= timing_.silence) {
+        Say("relay lost reason=silence");
+        break;
+      }
       for (auto& message : outgoing_.TakeAll()) send(std::move(message));
       if (now >= nextPing) {
         send({Kind::Ping});
@@ -92,8 +100,11 @@ bool RelayClient::OnMessage(Message message) {
     if (message.kind == Kind::Welcome && message.target != 0) {
       token_ = message.token;
       id_ = message.target;
+      Say(std::format("relay connected player={}", message.target));
     }
-    return message.kind != Kind::Bye;  // the server is full
+    if (message.kind != Kind::Bye) return true;
+    Say("relay refused reason=full");
+    return false;
   }
   switch (message.kind) {
     case Kind::GamePacket:
@@ -105,7 +116,7 @@ bool RelayClient::OnMessage(Message message) {
       answer_.compare_exchange_strong(expected, yes ? Answer::Yes : Answer::No);
       return true;
     }
-    case Kind::Bye: return false;
+    case Kind::Bye: Say("relay lost reason=closed"); return false;
     default: return true;
   }
 }

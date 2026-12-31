@@ -3,8 +3,10 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -32,7 +34,9 @@ class RelayClient {
   static constexpr size_t kQueueLimit = 4096;
 
   RelayClient() = default;
-  explicit RelayClient(Timing timing) : timing_(timing) {}
+  // `log` is called on the network thread when a connection is made or lost.
+  explicit RelayClient(Timing timing, std::function<void(const std::string&)> log = {})
+      : timing_(timing), log_(std::move(log)) {}
   RelayClient(const RelayClient&) = delete;
   RelayClient& operator=(const RelayClient&) = delete;
   ~RelayClient();
@@ -58,8 +62,10 @@ class RelayClient {
   void Run(uint16_t port);
   // False if this message ends the connection.
   bool OnMessage(Message message);
+  void Say(const std::string& line) const { if (log_) log_(line); }
 
   Timing timing_;
+  std::function<void(const std::string&)> log_;
   std::thread thread_;
   std::atomic<bool> stop_ = false;
   std::atomic<uint16_t> id_ = 0;

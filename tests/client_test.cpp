@@ -171,59 +171,143 @@ TEST_CASE("session requests go to the game when nobody asked to host") {
         reinterpret_cast<uint64_t>(status));
 }
 
-TEST_CASE("asked to host, the client takes a session from start to finish") {
-  LocalServer server;
-  FakeGame game;
-  game.Commit(0x2c45000);
+// A fake game in which everything hosting needs is there.
+struct HostableGame : FakeGame {
   alignas(8) uint8_t manager[0xd00] = {};
   alignas(8) uint8_t holder[0x2940] = {};
   alignas(8) uint8_t player[0x7a0] = {};
-  std::vector<uint8_t> sessions(0x3350 * 2);
-  const auto put = [](uint8_t* at, auto value) { std::memcpy(at, &value, sizeof(value)); };
-  game.Put(0x2c45620, static_cast<void*>(manager));
-  game.Put(0x2c455d8, uint64_t{1});
-  game.Put(0x2c456e8, static_cast<void*>(holder));
-  put(manager + 0x4c, 1);
-  put(manager + 0xcf0, static_cast<void*>(player));
-  put(manager + 0xcf8, static_cast<void*>(sessions.data()));
+  std::vector<uint8_t> sessions = std::vector<uint8_t>(0x3350 * 2);
+  uint8_t* session = sessions.data() + 0x1a0;
+  uint8_t* inner = session + 0xca0;
 
-  RunningClient client(game, kFakeSites, 20ms, "logs", server.Port());
-  REQUIRE(client.EventuallyLogs(" player=1 "));
-  CHECK_FALSE(client.HasLogged("session "));
+  template <typename T>
+  static void PutAt(uint8_t* at, T value) {
+    std::memcpy(at, &value, sizeof(value));
+  }
+  HostableGame() {
+    Commit(0x2c45000);
+    Put(0x2c45620, static_cast<void*>(manager));
+    Put(0x2c455d8, uint64_t{1});
+    Put(0x2c456e8, static_cast<void*>(holder));
+    PutAt(manager + 0x4c, 1);
+    PutAt(manager + 0xcf0, static_cast<void*>(player));
+    PutAt(manager + 0xcf8, static_cast<void*>(sessions.data()));
+  }
+  // What the real game does inside its hosting function.
+  uint64_t SessionHost() const {
+    return reinterpret_cast<uint64_t (*)(const void*, const void*, int, int, int, void*, uint32_t,
+                                         void*, uint32_t, uint64_t)>(At(0x1500))(
+        session, player, 2, 16, 0, nullptr, 8, nullptr, 0, 1);
+  }
+  uint64_t DoCmd(uint8_t* request) const {
+    return reinterpret_cast<uint64_t (*)(void*, void*)>(At(0x1400))(inner, request);
+  }
+};
+
+// One of the game's requests.
+struct Request {
+  alignas(8) uint8_t bytes[0x200] = {};
+  int32_t overall[2] = {};
+  explicit Request(int type) {
+    HostableGame::PutAt(bytes + 0x8, type);
+    HostableGame::PutAt(bytes + 0x18, static_cast<void*>(overall));
+  }
+  int State() const { return bytes[0x28]; }
+};
+
+void AskAndWait(RunningClient& client, const HostableGame& game) {
   client.AskToHost();
   REQUIRE(Eventually([&] {
     game.PreUpdate(1);
     return client.HasLogged("host asked result=1");
   }));
+}
+
+TEST_CASE("asked to host, the client takes a session from start to finish") {
+  LocalServer server;
+  HostableGame game;
+  RunningClient client(game, kFakeSites, 20ms, "logs", server.Port());
+  REQUIRE(client.EventuallyLogs(" player=1 "));
+  CHECK_FALSE(client.HasLogged("session "));
+  AskAndWait(client, game);
   CHECK(client.EventuallyLogs(
       "session state=-1 members=-1 relayed_out=0 relayed_in=0 stage=armed"));
 
-  // From here on, what the real game does after that call.
-  uint8_t* session = sessions.data() + 0x1a0;
-  uint8_t* inner = session + 0xca0;
-  const auto host = reinterpret_cast<uint64_t (*)(void*, void*, int, int, int, void*, uint32_t,
-                                                  void*, uint32_t, uint64_t)>(game.At(0x1500));
-  CHECK(host(session, player, 2, 16, 0, nullptr, 8, nullptr, 0, 1) == 1);
-  const auto doCmd = reinterpret_cast<uint64_t (*)(void*, void*)>(game.At(0x1400));
-  const auto request = [&](int type) {
-    alignas(8) uint8_t bytes[0x200] = {};
-    int32_t overall[2] = {};
-    put(bytes + 0x8, type);
-    put(bytes + 0x18, static_cast<void*>(overall));
-    CHECK(doCmd(inner, bytes) == 1);
+  CHECK(game.SessionHost() == 1);
+  const auto finish = [&](int type) {
+    Request request(type);
+    CHECK(game.DoCmd(request.bytes) == 1);
     CHECK(Eventually([&] {
       game.PreUpdate(1);
-      return bytes[0x28] == 3;
+      return request.State() == 3;
     }));
-    put(inner + 0x6f0, uint64_t{0});
+    game.PutAt(game.inner + 0x6f0, uint64_t{0});
   };
-  request(0);
-  put(inner + 0x8, 2);
+  finish(0);
+  game.PutAt(game.inner + 0x8, 2);
   CHECK(client.EventuallyLogs("session state=2 members=0 relayed_out=0 relayed_in=0 stage=hosted"));
-  request(5);
-  put(inner + 0x5e8, 1);
+  finish(5);
+  game.PutAt(game.inner + 0x5e8, 1);
   CHECK(client.EventuallyLogs("session state=2 members=1 relayed_out=0 relayed_in=0 stage=idle"));
   CHECK(CountStarting(client.Lines(), "host ") == 1);
+  CHECK(client.HasLogged("relay connected player=1"));
+  CHECK(client.HasLogged("request host result=yes"));
+  CHECK(client.HasLogged("request join result=yes"));
+
+  // The server stops while we host: it is logged, and the game carries on.
+  server.Stop();
+  CHECK(Eventually([&] { return client.HasLogged("relay lost reason="); }, 10s));
+  CHECK(client.EventuallyLogs(" player=0 "));
+  CHECK(game.PreUpdate(100) == 107);
+  CHECK(game.Receive(100) == 107);
+  CHECK(client.Lines().back().find("HOOK_CHANGED") == std::string::npos);
+}
+
+TEST_CASE("stopping while the game waits for an answer fails its request first") {
+  // Answers hello, and nothing after that.
+  auto server = UdpSocket::Open(0);
+  HostableGame game;
+  RunningClient client(game, kFakeSites, 20ms, "logs", server->Port());
+  const auto hello = server->Receive(2s);
+  REQUIRE(hello);
+  server->Send(hello->first, Encode({Kind::Welcome, 0, 1, 42, {}}));
+  REQUIRE(client.EventuallyLogs(" player=1 "));
+  AskAndWait(client, game);
+  CHECK(game.SessionHost() == 1);
+  Request request(0);
+  CHECK(game.DoCmd(request.bytes) == 1);
+  CHECK(request.State() == 1);
+
+  // The game keeps drawing frames while Remuda stops.
+  std::atomic<bool> done = false;
+  std::thread frames([&] {
+    while (!done) {
+      game.PreUpdate(1);
+      std::this_thread::sleep_for(1ms);
+    }
+  });
+  client.Stop();
+  done = true;
+  frames.join();
+  CHECK(request.State() == 2);
+  CHECK(client.HasLogged("request host result=stopped"));
+  CHECK(client.Lines().back() == "stop removed=1");
+}
+
+TEST_CASE("stopping does not wait long for a game that draws no frames") {
+  LocalServer server;
+  HostableGame game;
+  RunningClient client(game, kFakeSites, 20ms, "logs", server.Port());
+  REQUIRE(client.EventuallyLogs(" player=1 "));
+  AskAndWait(client, game);
+  CHECK(game.SessionHost() == 1);
+  Request request(0);
+  CHECK(game.DoCmd(request.bytes) == 1);
+  const auto begin = std::chrono::steady_clock::now();
+  client.Stop();
+  CHECK(std::chrono::steady_clock::now() - begin < 3s);
+  CHECK(client.HasLogged("request left waiting"));
+  CHECK(client.Lines().back() == "stop removed=1");
 }
 
 TEST_CASE("asked to host without a server, the client says why not") {
