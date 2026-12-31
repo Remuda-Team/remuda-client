@@ -201,11 +201,14 @@ TEST_CASE("the client refuses a program that is not the game, which keeps runnin
   ChildProcess game(BinFolder() / "dummy_game.exe",
                     {L"--load", dll, L"--load", dll, L"--load", copy});
   const std::string name = "client-" + std::to_string(game.Pid()) + ".log";
-  REQUIRE(Eventually([&] { return !ReadLines(BinFolder() / "logs" / name).empty(); }));
+  // Either copy may be the first to run. What matters is that only one does.
+  const auto lines = [&] {
+    auto all = ReadLines(BinFolder() / "logs" / name);
+    for (const auto& line : ReadLines(folder.Path() / "logs" / name)) all.push_back(line);
+    return all;
+  };
+  REQUIRE(Eventually([&] { return !lines().empty(); }));
   std::this_thread::sleep_for(200ms);
-  CHECK(ReadLines(BinFolder() / "logs" / name) ==
-        std::vector<std::string>{"refused sites=pre_update,send_packet,unpack"});
-  // The second copy found the first one and did nothing.
-  CHECK_FALSE(std::filesystem::exists(folder.Path() / "logs"));
+  CHECK(lines() == std::vector<std::string>{"refused sites=pre_update,send_packet,unpack"});
   CHECK(game.Running());
 }
