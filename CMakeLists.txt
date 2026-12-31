@@ -31,7 +31,7 @@ add_library(remuda_core STATIC src/core/build_id.cpp)
 target_link_libraries(remuda_core PUBLIC remuda_options PRIVATE bcrypt)
 
 add_library(remuda_net STATIC
-  src/net/udp_socket.cpp src/net/wire.cpp)
+  src/net/relay_client.cpp src/net/udp_socket.cpp src/net/wire.cpp)
 target_link_libraries(remuda_net PUBLIC remuda_options PRIVATE ws2_32)
 
 add_library(remuda_server_lib STATIC src/server/relay.cpp src/server/run_relay.cpp)
@@ -57,7 +57,7 @@ add_dependencies(remuda-launch remuda_client)
 enable_testing()
 add_executable(dummy_game WIN32 tests/dummy_game.cpp)
 target_link_libraries(dummy_game PRIVATE remuda_options)
-set(TEST_PARTS build_id client hook_set hook_sites launcher relay relay_soak udp_socket wire)
+set(TEST_PARTS build_id client hook_set hook_sites launcher relay relay_client relay_soak udp_socket wire)
 list(TRANSFORM TEST_PARTS REPLACE "(.+)" "tests/\\1_test.cpp" OUTPUT_VARIABLE TEST_FILES)
 add_executable(remuda_tests tests/main.cpp tests/support.cpp tests/lossy_link.cpp ${TEST_FILES})
 target_link_libraries(remuda_tests PRIVATE
