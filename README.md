@@ -2,9 +2,9 @@
 
 An open-source multiplayer client and server for the PC release of Red Dead Redemption (2024).
 
-**Status:** early test code. Milestone 0 only checks that a client can load into the game safely. There is no multiplayer yet.
+**Status:** early test code. Milestone 0 (a client can load into the game safely) has passed. Milestone 1a, hosting a session on one PC through a local server, is being tested. Nobody can join yet.
 
-You need your own genuine copy of the game. Remuda never changes the game folder, and never bypasses an ownership, protection or integrity check.
+You need your own genuine copy of the game. Remuda never changes the game folder, and never bypasses an ownership, protection or integrity check. It never contacts Rockstar's servers.
 
 ## Build
 
@@ -17,6 +17,16 @@ Needs Visual Studio 2022 with the C++ tools, CMake 3.28 or newer, and Ninja.
 ```
 
 For use with the game, build the `release` preset and run `build\release\bin\remuda-launch.exe`. The `debug` build is only for the tests: its hooks do not pass everything through exactly as the game sent it.
+
+## Host a session
+
+This only works on one PC for now: the server accepts connections from the same computer only.
+
+1. Start `build\release\bin\remuda-server.exe`.
+2. Start the game with `build\release\bin\remuda-launch.exe` and load a save.
+3. Run `build\release\bin\remuda-launch.exe --host`.
+
+The client writes what happens to `build\release\bin\logs`. `remuda-launch.exe --stop` takes Remuda out of the running game.
 
 ## Licence
 
