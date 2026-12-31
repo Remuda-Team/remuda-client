@@ -30,12 +30,26 @@ target_include_directories(remuda_options INTERFACE "${CMAKE_SOURCE_DIR}/src")
 add_library(remuda_core STATIC src/core/build_id.cpp)
 target_link_libraries(remuda_core PUBLIC remuda_options PRIVATE bcrypt)
 
+add_library(remuda_client_lib STATIC src/client/hook_sites.cpp)
+target_link_libraries(remuda_client_lib PUBLIC remuda_core)
+
 enable_testing()
-add_executable(remuda_tests tests/main.cpp tests/build_id_test.cpp)
-target_link_libraries(remuda_tests PRIVATE remuda_core doctest::doctest)
+add_executable(remuda_tests tests/main.cpp tests/build_id_test.cpp tests/hook_sites_test.cpp)
+target_link_libraries(remuda_tests PRIVATE remuda_client_lib doctest::doctest)
 add_test(NAME remuda_tests COMMAND remuda_tests)
 
 find_package(Git REQUIRED)
 add_test(NAME no_game_files
   COMMAND ${CMAKE_COMMAND} -DGIT=${GIT_EXECUTABLE} -DREPO=${CMAKE_SOURCE_DIR}
           -P ${CMAKE_SOURCE_DIR}/tests/no_game_files.cmake)
+
+add_executable(remuda-check-sites src/tools/check_sites.cpp)
+target_link_libraries(remuda-check-sites PRIVATE remuda_client_lib)
+add_test(NAME check_sites_rejects_another_program
+  COMMAND remuda-check-sites $<TARGET_FILE:remuda-check-sites>)
+set_tests_properties(check_sites_rejects_another_program PROPERTIES
+  PASS_REGULAR_EXPRESSION "pre_update MISMATCH")
+add_test(NAME check_sites_rejects_a_text_file
+  COMMAND remuda-check-sites ${CMAKE_SOURCE_DIR}/LICENSE)
+set_tests_properties(check_sites_rejects_a_text_file PROPERTIES
+  PASS_REGULAR_EXPRESSION "could not be read")
