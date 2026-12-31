@@ -41,7 +41,8 @@ add_executable(remuda-server src/server/main.cpp)
 target_link_libraries(remuda-server PRIVATE remuda_server_lib bcrypt)
 
 add_library(remuda_client_lib STATIC
-  src/client/client.cpp src/client/hook_set.cpp src/client/hook_sites.cpp src/client/log.cpp src/client/packet_bridge.cpp)
+  src/client/client.cpp src/client/hook_set.cpp src/client/hook_sites.cpp src/client/log.cpp src/client/packet_bridge.cpp
+  src/client/session_bridge.cpp)
 target_link_libraries(remuda_client_lib PUBLIC remuda_core remuda_net PRIVATE minhook)
 
 add_library(remuda_client SHARED src/client/dllmain.cpp)
@@ -57,7 +58,7 @@ add_dependencies(remuda-launch remuda_client)
 enable_testing()
 add_executable(dummy_game WIN32 tests/dummy_game.cpp)
 target_link_libraries(dummy_game PRIVATE remuda_options)
-set(TEST_PARTS build_id client hook_set hook_sites launcher packet_bridge relay relay_client relay_soak udp_socket wire)
+set(TEST_PARTS build_id client hook_set hook_sites launcher packet_bridge relay relay_client relay_soak session_bridge udp_socket wire)
 list(TRANSFORM TEST_PARTS REPLACE "(.+)" "tests/\\1_test.cpp" OUTPUT_VARIABLE TEST_FILES)
 add_executable(remuda_tests tests/main.cpp tests/support.cpp tests/lossy_link.cpp ${TEST_FILES})
 target_link_libraries(remuda_tests PRIVATE

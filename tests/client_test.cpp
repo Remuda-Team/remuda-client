@@ -22,11 +22,16 @@ constexpr std::array<uint8_t, 16> kPlusSeven = {0x48, 0x8d, 0x41, 0x07, 0xc3, 0x
                                                 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
 constexpr std::array<uint8_t, 16> kFourth = {0x44, 0x89, 0xc8, 0x90, 0x90, 0xc3, 0x90, 0x90,
                                              0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+// Returns the last of ten arguments.
+constexpr std::array<uint8_t, 16> kLast = {0x48, 0x8b, 0x44, 0x24, 0x50, 0xc3, 0x90, 0x90,
+                                           0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
 constexpr HookSite kFakeSites[] = {
     {"pre_update", 0x1000, kPlusSeven},
     {"send_packet", 0x1100, kFourth},
     {"unpack", 0x1200, kFourth},
     {"receive", 0x1300, kPlusSeven},
+    {"do_cmd", 0x1400, kPlusSeven},
+    {"session_host", 0x1500, kLast},
 };
 
 // A port on which nothing answers.
@@ -144,6 +149,20 @@ TEST_CASE("calls are counted and passed through unchanged") {
   CHECK(client.EventuallyLogs(
       "pre_update=2 send_packet=1 unpack=3 receive=1 player=0 relayed_out=0 relayed_in=0 intact=1"));
   CHECK(client.Lines().front() == "start build_sites=ok");
+}
+
+TEST_CASE("session requests go to the game when nobody asked to host") {
+  FakeGame game;
+  RunningClient client(game, kFakeSites);
+  uint8_t inner[0x700] = {};
+  uint8_t request[0x200] = {};
+  uint8_t status[8] = {};
+  const auto doCmd = reinterpret_cast<uint64_t (*)(void*, void*)>(game.At(0x1400));
+  CHECK(doCmd(inner, request) == reinterpret_cast<uint64_t>(inner) + 7);
+  const auto host = reinterpret_cast<uint64_t (*)(void*, void*, int, int, int, void*, uint32_t,
+                                                  void*, uint32_t, void*)>(game.At(0x1500));
+  CHECK(host(nullptr, nullptr, 2, 16, 0, nullptr, 8, nullptr, 0, status) ==
+        reinterpret_cast<uint64_t>(status));
 }
 
 TEST_CASE("the game's packets travel through the relay in both directions") {
@@ -293,6 +312,6 @@ TEST_CASE("the client refuses a program that is not the game, which keeps runnin
   };
   REQUIRE(Eventually([&] { return !lines().empty(); }));
   std::this_thread::sleep_for(200ms);
-  CHECK(lines() == std::vector<std::string>{"refused sites=pre_update,send_packet,unpack,receive"});
+  CHECK(lines() == std::vector<std::string>{"refused sites=pre_update,send_packet,unpack,receive,do_cmd,session_host"});
   CHECK(game.Running());
 }

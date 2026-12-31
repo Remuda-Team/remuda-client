@@ -6,6 +6,7 @@
 #include "client/hook_set.h"
 #include "client/log.h"
 #include "client/packet_bridge.h"
+#include "client/session_bridge.h"
 
 namespace remuda {
 namespace {
@@ -17,15 +18,19 @@ std::atomic<uint64_t> receiveCalls;
 
 // Null when Remuda is not running. Then every call just goes to the game.
 std::atomic<PacketBridge*> packetBridge;
+std::atomic<SessionBridge*> sessionBridge;
 
 using PreUpdateFn = uint64_t (*)(void* self);
 PreUpdateFn originalPreUpdate;
 PacketBridge::SendPacketFn originalSendPacket;
 PacketBridge::UnpackFn originalUnpack;
 PacketBridge::ReceiveFn originalReceive;
+SessionBridge::DoCmdFn originalDoCmd;
+SessionBridge::SessionHostFn originalSessionHost;
 
 uint64_t OnPreUpdate(void* self) {
   preUpdateCalls.fetch_add(1, std::memory_order_relaxed);
+  if (SessionBridge* bridge = sessionBridge) bridge->OnFrame(GetTickCount64());
   return originalPreUpdate(self);
 }
 uint64_t OnSendPacket(void* self, const GameAddress* to, const uint8_t* packet, uint32_t extra) {
@@ -42,6 +47,19 @@ uint64_t OnReceive(void* self) {
   receiveCalls.fetch_add(1, std::memory_order_relaxed);
   PacketBridge* bridge = packetBridge;
   return bridge ? bridge->OnReceive(self, originalReceive, OnUnpack) : originalReceive(self);
+}
+uint64_t OnDoCmd(void* innerSession, void* request) {
+  SessionBridge* bridge = sessionBridge;
+  return bridge ? bridge->OnDoCmd(innerSession, request, originalDoCmd)
+                : originalDoCmd(innerSession, request);
+}
+uint64_t OnSessionHost(void* session, void* player, int mode, int publicSlots, int privateSlots,
+                       void* attributes, uint32_t flags, void* data, uint32_t size, void* status) {
+  SessionBridge* bridge = sessionBridge;
+  return bridge ? bridge->OnSessionHost(session, player, mode, publicSlots, privateSlots,
+                                        attributes, flags, data, size, status, originalSessionHost)
+                : originalSessionHost(session, player, mode, publicSlots, privateSlots, attributes,
+                                      flags, data, size, status);
 }
 
 // Where the game keeps the objects a session will need. See note 07, section 5.
@@ -96,6 +114,8 @@ bool Start(const ClientConfig& config, HookSet& hooks, Log& log) {
       hook(kSendPacket, OnSendPacket, originalSendPacket),
       hook(kUnpack, OnUnpack, originalUnpack),
       hook(kReceive, OnReceive, originalReceive),
+      hook(kDoCmd, OnDoCmd, originalDoCmd),
+      hook(kSessionHost, OnSessionHost, originalSessionHost),
   };
   preUpdateCalls = 0;
   sendPacketCalls = 0;
@@ -150,11 +170,13 @@ void RunClient(const ClientConfig& config) {
   using Clock = std::chrono::steady_clock;
   Log log(config.logFile);
   RelayClient relay;
-  PacketBridge bridge(relay);
+  PacketBridge packets(relay);
+  SessionBridge session(relay);
   HookSet hooks;
   const bool started = Start(config, hooks, log);
   if (started) {
-    packetBridge = &bridge;
+    packetBridge = &packets;
+    sessionBridge = &session;
     relay.Start(config.relayPort);
   }
   SetEvent(config.ready);
@@ -169,6 +191,7 @@ void RunClient(const ClientConfig& config) {
   const auto stopHooks = [&] {
     const bool removed = hooks.Remove();
     packetBridge = nullptr;
+    sessionBridge = nullptr;
     relay.Stop();
     return removed;
   };
@@ -186,8 +209,8 @@ void RunClient(const ClientConfig& config) {
                          .unpack = unpackCalls,
                          .receive = receiveCalls,
                          .player = relay.Id(),
-                         .relayedOut = bridge.RelayedOut(),
-                         .relayedIn = bridge.RelayedIn(),
+                         .relayedOut = packets.RelayedOut(),
+                         .relayedIn = packets.RelayedIn(),
                          .intact = intact}));
     if (count % 6 == 0) log.Line(FormatProbe(ReadProbe(config.image)));
     if (!intact) reportChange();
@@ -196,7 +219,7 @@ void RunClient(const ClientConfig& config) {
   WaitForSingleObject(config.stop, INFINITE);
   if (intact && !hooks.Intact()) reportChange();
   const bool removed = stopHooks();
-  // A game thread may still be using the bridge, so it must outlive this wait.
+  // A game thread may still be using the bridges, so they must outlive this wait.
   Sleep(static_cast<DWORD>(config.settle.count()));
   log.Line(std::format("stop removed={}", removed ? 1 : 0));
 }
