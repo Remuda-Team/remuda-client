@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <format>
+#include <iterator>
 #include <sstream>
 
 #include "support.h"
@@ -115,24 +116,14 @@ TEST_CASE("crashes are logged and always passed on") {
 
   WatchFaults(log, {});
   CHECK(Raise(kReadError));
-  auto lines = ReadLines(file);
-  REQUIRE(lines.size() >= 3);
-  CHECK(CrashesIn(file) == 1);
+  // One line and nothing more: the rest may hold private things.
+  const auto lines = ReadLines(file);
+  REQUIRE(lines.size() == 1);
   CHECK(lines[0].starts_with("exception code=0xc0000005 at=0x"));
   CHECK(lines[0].ends_with(" access=read address=0x8"));
-  CHECK(lines[1].starts_with("registers rax="));
-  // The test program itself is in the list: it called the function that crashed.
-  const auto program = reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
-  CHECK(lines[2].starts_with("calls 0x"));
-  bool found = false;
-  std::istringstream calls(lines[2].substr(6));
-  for (std::string call; calls >> call;) {
-    const uint64_t place = std::stoull(call, nullptr, 16);
-    found = found || (place > program && place < program + 0x1000000);
-  }
-  CHECK(found);
-  // Nothing from the game's memory, unless somebody asks for it.
-  CHECK(lines.size() == 3);
+  // There is no room left to describe a full stack.
+  CHECK(Raise(EXCEPTION_STACK_OVERFLOW));
+  CHECK(CrashesIn(file) == 1);
   // Programs use exceptions for ordinary things too. Those are not logged.
   CHECK(Raise(0xe06d7363));
   CHECK(Raise(0x406d1388));
@@ -151,15 +142,45 @@ TEST_CASE("crashes are logged and always passed on") {
   CHECK(CrashesIn(file) == 9);
 }
 
-TEST_CASE("pieces of memory are logged when asked for") {
-  TempFolder folder(L"fault-memory");
+// The places in a line of calls.
+std::vector<std::string> Calls(const std::string& line) {
+  REQUIRE(line.starts_with("calls "));
+  std::istringstream text(line.substr(6));
+  return {std::istream_iterator<std::string>(text), {}};
+}
+
+TEST_CASE("details are logged when asked for") {
+  TempFolder folder(L"fault-details");
   const auto file = folder.Path() / "client.log";
   Log log(file);
   WatchFaults(log, {}, true);
   CHECK(Raise(kReadError));
   StopWatchingFaults();
-  // At least one register leads to memory, such as the details of the exception.
   const auto lines = ReadLines(file);
+  // At least one register leads to memory, such as the details of the exception.
   REQUIRE(lines.size() > 3);
+  CHECK(lines[1].starts_with("registers rax="));
   for (size_t i = 3; i < lines.size(); ++i) CHECK(lines[i].starts_with("memory r"));
+  // The test program itself is in the list: it called the function that crashed.
+  const auto program = reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
+  uint64_t inside = 0;
+  for (const auto& call : Calls(lines[2])) {
+    const uint64_t place = std::stoull(call, nullptr, 16);
+    if (inside == 0 && place > program && place < program + 0x1000000) inside = place;
+  }
+  REQUIRE(inside != 0);
+
+  // Going on from a function means reading its code. That is not done in the scrambled part of the
+  // game, so such a function is the last one in the list.
+  const auto* const start = reinterpret_cast<const uint8_t*>(inside) - 0x2000;
+  WatchFaults(log, {start, 0x100000}, true);
+  CHECK(Raise(kReadError));
+  StopWatchingFaults();
+  const auto again = ReadLines(file);
+  REQUIRE(again.size() > lines.size() + 2);
+  const auto calls = Calls(again[lines.size() + 2]);
+  CHECK(calls.back().starts_with("game+0x2"));
+  CHECK(std::count_if(calls.begin(), calls.end(), [](const std::string& call) {
+          return call.starts_with("game+");
+        }) == 1);
 }

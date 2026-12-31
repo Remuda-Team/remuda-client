@@ -85,7 +85,7 @@ class RunningClient {
  public:
   RunningClient(const FakeGame& game, std::span<const HookSite> sites,
                 std::chrono::milliseconds tickEvery = 20ms, const std::string& logFolder = "logs",
-                uint16_t relayPort = kNoServer)
+                uint16_t relayPort = kNoServer, const std::string& switchFile = {})
       : folder_(L"client"),
         ready_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
         stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
@@ -98,9 +98,14 @@ class RunningClient {
                         .host = host_,
                         .tickEvery = tickEvery,
                         .settle = 1ms,
+                        .loadEnd = 1s,
                         .relayPort = relayPort};
     log_ = config.logFile;
     std::ofstream(folder_.Path() / "a file") << "x";
+    if (!switchFile.empty()) {
+      std::filesystem::create_directories(log_.parent_path());
+      std::ofstream(log_.parent_path() / switchFile) << "x";
+    }
     thread_ = std::thread([config] { RunClient(config); });
     REQUIRE(WaitForSingleObject(ready_, 5000) == WAIT_OBJECT_0);
   }
@@ -173,11 +178,49 @@ TEST_CASE("multiplayer is hidden while the game loads, and stopping puts it back
   game.Commit(0x22d9bd0);
   game.Put(0x2c456b8, multiplayer.data());
   game.Put(0x22d9bd0, 5);
-  RunningClient client(game, kFakeSites);
-  CHECK(game.PreUpdate(100) == 107);
-  CHECK(multiplayer[0x1634] == 0);
-  client.Stop();
+  SUBCASE("a load that ends") {
+    RunningClient client(game, kFakeSites);
+    CHECK(game.PreUpdate(100) == 107);
+    CHECK(multiplayer[0x1634] == 0);
+    // Putting it back during the load would bring the crash back.
+    std::thread stop([&] { client.Stop(); });
+    std::this_thread::sleep_for(400ms);
+    CHECK(multiplayer[0x1634] == 0);
+    game.Put(0x22d9bd0, 3);
+    stop.join();
+  }
+  SUBCASE("a load that never ends") {
+    RunningClient client(game, kFakeSites);
+    game.PreUpdate(100);
+    CHECK(multiplayer[0x1634] == 0);
+  }
   CHECK(multiplayer[0x1634] == 1);
+}
+
+TEST_CASE("details of a crash and the test tool need a file of their own") {
+  const auto crash = [] {
+    __try {
+      RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 0, nullptr);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+  };
+  const auto run = [&](const std::string& switchFile) {
+    FakeGame game;
+    game.Commit(0xad2ec0);  // where the test tool looks for its functions
+    game.Commit(0xad7bf0);
+    RunningClient client(game, kFakeSites, 1h, "logs", kNoServer, switchFile);
+    crash();
+    client.Stop();
+    return client.Lines();
+  };
+  const auto plain = run("");
+  CHECK(CountStarting(plain, "exception ") == 1);
+  for (const char* line : {"registers", "calls", "memory", "test kill"}) {
+    CHECK(CountStarting(plain, line) == 0);
+  }
+  CHECK(CountStarting(run("crash-details.txt"), "registers") == 1);
+  // The fake game does not have the functions the tool needs.
+  CHECK(CountStarting(run("test-kill.txt"), "test kill refused") == 1);
 }
 
 TEST_CASE("session requests go to the game when nobody asked to host") {

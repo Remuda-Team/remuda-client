@@ -16,7 +16,7 @@ std::atomic<HANDLE> logFile = INVALID_HANDLE_VALUE;
 std::atomic<const uint8_t*> imageStart;
 std::atomic<size_t> imageSize;
 std::atomic<int> faults;
-std::atomic<bool> logMemory;
+std::atomic<bool> logDetails;
 void* handler;
 
 void Append(FaultText& text, std::string_view part) {
@@ -64,13 +64,21 @@ std::array<std::pair<std::string_view, uint64_t>, 15> Registers(const CONTEXT& c
            {"r15", context.R15}}};
 }
 
-// Follows the chain of calls outwards. It works on a copy, so the game notices nothing. The stack
-// may be damaged, so it stops at the first thing that cannot be read.
-size_t FindCalls(CONTEXT context, std::span<uint64_t> calls) {
+bool Scrambled(uint64_t place, std::span<const uint8_t> image) {
+  const uint64_t offset = place - reinterpret_cast<uint64_t>(image.data());
+  return !image.empty() && offset >= kScrambledBegin && offset < kScrambledEnd;
+}
+
+// Follows the chain of calls outwards, on a copy of the registers. Windows reads the code of a
+// function to find its caller, so it stops at the scrambled part of the game. The stack may be
+// damaged, so it also stops at the first thing that cannot be read. That is one more exception, which
+// other handlers in the game may see: a reason to use this only for finding a fault.
+size_t FindCalls(CONTEXT context, std::span<const uint8_t> image, std::span<uint64_t> calls) {
   size_t count = 0;
   __try {
     while (count < calls.size() && context.Rip != 0) {
       calls[count++] = context.Rip;
+      if (Scrambled(context.Rip, image)) break;
       DWORD64 module = 0;
       if (auto* function = RtlLookupFunctionEntry(context.Rip, &module, nullptr)) {
         void* data = nullptr;
@@ -91,42 +99,42 @@ size_t FindCalls(CONTEXT context, std::span<uint64_t> calls) {
 // Set while this thread is describing a crash, so that a crash in here is not described too.
 thread_local bool describing = false;
 
-// Programs also use exceptions for ordinary things, such as C++ errors and thread names.
+// Programs also use exceptions for ordinary things, such as C++ errors and thread names. A full
+// stack is a crash too, but it leaves no room to describe it.
 bool UsuallyACrash(DWORD code) {
   switch (code) {
     case EXCEPTION_ACCESS_VIOLATION:
     case EXCEPTION_IN_PAGE_ERROR:
     case EXCEPTION_ILLEGAL_INSTRUCTION:
     case EXCEPTION_PRIV_INSTRUCTION:
-    case EXCEPTION_INT_DIVIDE_BY_ZERO:
-    case EXCEPTION_STACK_OVERFLOW: return true;
+    case EXCEPTION_INT_DIVIDE_BY_ZERO: return true;
   }
   return false;
 }
 
+// Needs a lot of the stack, so it is kept out of OnException, which runs for every exception.
+__declspec(noinline) void Describe(HANDLE file, const EXCEPTION_POINTERS& info) {
+  const std::span<const uint8_t> image(imageStart.load(), imageSize);
+  WriteLine(file, FormatFault(*info.ExceptionRecord, image).Text());
+  if (!logDetails) return;
+  WriteLine(file, FormatRegisters(*info.ContextRecord).Text());
+  uint64_t calls[kMaxCalls];
+  const size_t count = FindCalls(*info.ContextRecord, image, calls);
+  WriteLine(file, FormatCalls({calls, count}, image).Text());
+  for (const auto& [name, value] : Registers(*info.ContextRecord)) {
+    const FaultText memory = FormatMemory(name, value, image);
+    if (memory.size != 0) WriteLine(file, memory.Text());
+  }
+}
+
 LONG CALLBACK OnException(EXCEPTION_POINTERS* info) {
   const HANDLE file = logFile;
-  const DWORD code = info->ExceptionRecord->ExceptionCode;
-  if (file == INVALID_HANDLE_VALUE || describing || !UsuallyACrash(code) ||
-      faults.fetch_add(1) >= kMaxFaults) {
+  if (file == INVALID_HANDLE_VALUE || describing ||
+      !UsuallyACrash(info->ExceptionRecord->ExceptionCode) || faults.fetch_add(1) >= kMaxFaults) {
     return EXCEPTION_CONTINUE_SEARCH;
   }
   describing = true;
-  const std::span<const uint8_t> image(imageStart.load(), imageSize);
-  WriteLine(file, FormatFault(*info->ExceptionRecord, image).Text());
-  // The rest needs more room than is left after this one.
-  if (code != EXCEPTION_STACK_OVERFLOW) {
-    WriteLine(file, FormatRegisters(*info->ContextRecord).Text());
-    uint64_t calls[kMaxCalls];
-    const size_t count = FindCalls(*info->ContextRecord, calls);
-    WriteLine(file, FormatCalls({calls, count}, image).Text());
-    if (logMemory) {
-      for (const auto& [name, value] : Registers(*info->ContextRecord)) {
-        const FaultText memory = FormatMemory(name, value, image);
-        if (memory.size != 0) WriteLine(file, memory.Text());
-      }
-    }
-  }
+  Describe(file, *info);
   describing = false;
   return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -192,14 +200,15 @@ FaultText FormatMemory(std::string_view name, uint64_t place, std::span<const ui
   return text;
 }
 
-void WatchFaults(const Log& log, std::span<const uint8_t> image, bool memory) {
+void WatchFaults(const Log& log, std::span<const uint8_t> image, bool details) {
   StopWatchingFaults();
   imageStart = image.data();
   imageSize = image.size();
   faults = 0;
-  logMemory = memory;
+  logDetails = details;
   logFile = log.File();
-  // Last in line, so whatever the game's own handlers deal with never gets here.
+  // Last among handlers of this kind. It still runs before the `__try` blocks in the game, so an
+  // exception in the log is not always a crash.
   handler = AddVectoredExceptionHandler(0, OnException);
 }
 

@@ -4,21 +4,36 @@
 
 namespace remuda {
 
-void LoadingGuard::Restore() {
-  if (uint8_t* const mark = hidden_.exchange(nullptr)) *mark = 1;
+bool LoadingGuard::Loading() const {
+  int state = 0;
+  return image_.size() >= kGameState + sizeof(state) &&
+         SafeRead(reinterpret_cast<uint64_t>(image_.data()) + kGameState, state) &&
+         state == kGameLoading;
 }
 
-void LoadingGuard::AfterUpdate(std::span<const uint8_t> image) {
-  int state = 0;
+uint8_t* LoadingGuard::Mark() const {
   uint64_t multiplayer = 0;
+  if (!ReadImagePointer(image_, kMultiplayerPointer, multiplayer) || multiplayer == 0) {
+    return nullptr;
+  }
+  return reinterpret_cast<uint8_t*>(multiplayer + kMultiplayerStarted);
+}
+
+void LoadingGuard::Restore() {
+  uint8_t* const mark = hidden_.exchange(nullptr);
+  // The game may have dropped that system since, and its memory may be something else by now.
+  if (mark && mark == Mark()) *mark = 1;
+}
+
+bool LoadingGuard::Busy() const { return hidden_ != nullptr && Loading(); }
+
+void LoadingGuard::AfterUpdate() {
+  uint8_t* const mark = Mark();
   uint8_t started = 0;
-  if (image.size() < kGameState + sizeof(state) ||
-      !SafeRead(reinterpret_cast<uint64_t>(image.data()) + kGameState, state) ||
-      state != kGameLoading || !ReadImagePointer(image, kMultiplayerPointer, multiplayer) ||
-      multiplayer == 0 || !SafeRead(multiplayer + kMultiplayerStarted, started) || started == 0) {
+  if (!mark || !Loading() || !SafeRead(reinterpret_cast<uint64_t>(mark), started) ||
+      started == 0) {
     return;
   }
-  auto* const mark = reinterpret_cast<uint8_t*>(multiplayer + kMultiplayerStarted);
   *mark = 0;
   hidden_ = mark;
 }

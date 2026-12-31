@@ -17,6 +17,9 @@ constexpr uint32_t kMultiplayerObjects = 0x2c82688;
 // What the game is doing: 3 playing, 4 paused, 5 loading, 6 quitting.
 constexpr uint32_t kGameState = 0x22d9bd0;
 constexpr int kGameLoading = 5;
+// The part of the program that is scrambled on disk. Remuda keeps out of it.
+constexpr uint32_t kScrambledBegin = 0x1000;
+constexpr uint32_t kScrambledEnd = 0xfb000;
 // In the object that runs the game's own multiplayer system. A byte.
 constexpr uint32_t kMultiplayerStarted = 0x1634;
 // In the manager.

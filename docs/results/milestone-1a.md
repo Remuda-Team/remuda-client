@@ -37,4 +37,7 @@ No protection reacted in any run. The game's online check was not answered.
 - The exact place in the game that damages memory after a death was not found.
 - The final run used a new Normal game without saving. The fix was not tried with other modes or an older save.
 - After the server stops, the game must be restarted before it can host again.
-- The crash logs from these tests contain pieces of the game's memory. Do not share them. Remuda no longer logs memory unless a file called `log-memory.txt` is beside the log.
+- `--stop` leaves the game's multiplayer system on. Without Remuda the crash after a death can come back, so restart the game after stopping.
+- If the game itself stops multiplayer while it is loading, it may not notice there is something to stop. This was not seen.
+- After these runs a review led to changes in how Remuda stops and how it logs crashes. Those have automatic tests, but have not run in the game yet.
+- The crash logs from these tests contain pieces of the game's memory. Do not share them. Remuda no longer logs that unless asked to; see the README.

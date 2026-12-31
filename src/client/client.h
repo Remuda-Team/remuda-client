@@ -54,12 +54,15 @@ struct ClientConfig {
   HANDLE kill = nullptr;
   std::chrono::milliseconds tickEvery{10'000};
   std::chrono::milliseconds settle{1'000};
+  // How long stopping waits for the game to finish loading, if it is.
+  std::chrono::milliseconds loadEnd{10'000};
   uint16_t relayPort = kGamePort;
 };
 
 // Checks the sites, hooks them, connects to the relay, and logs until `stop` is set. The game's
 // packets to and from Remuda players go through the relay, and when `host` is set the game is
-// asked to host a session. Nothing else the game does changes.
+// asked to host a session. While the game loads with multiplayer on, most of it does not see that
+// multiplayer is on (loading_guard.h). Nothing else the game does changes.
 void RunClient(const ClientConfig& config);
 
 }  // namespace remuda

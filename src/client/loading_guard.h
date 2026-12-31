@@ -12,14 +12,22 @@ namespace remuda {
 // memory. So while the game is loading, only the network update sees that multiplayer is on.
 class LoadingGuard {
  public:
+  explicit LoadingGuard(std::span<const uint8_t> image) : image_(image) {}
   // Around the game's network update, every frame, on the game's thread. The first one always puts
   // back what the second one changed.
   void BeforeUpdate() { Restore(); }
-  void AfterUpdate(std::span<const uint8_t> image);
+  void AfterUpdate();
   // Puts the mark back, if it is cleared. Also for when the hooks are out.
   void Restore();
+  // The mark is cleared and the game is still loading, so this is a bad time to put it back.
+  bool Busy() const;
 
  private:
+  bool Loading() const;
+  // The mark of the multiplayer system the game has now, or null.
+  uint8_t* Mark() const;
+
+  std::span<const uint8_t> image_;
   std::atomic<uint8_t*> hidden_ = nullptr;  // the mark we cleared
 };
 

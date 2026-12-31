@@ -152,7 +152,8 @@ ExitCode Ask(const LaunchOptions& options, bool (*ask)(uint32_t pid), const char
 ExitCode RunLauncher(const LaunchOptions& options) { return Finish(options, Run(options)); }
 
 ExitCode RunStop(const LaunchOptions& options) {
-  return Ask(options, StopClient, "Asked Remuda to take its hooks out. The log says when it has.");
+  return Ask(options, StopClient, "Asked Remuda to take its hooks out. The log says when it has.\n"
+             "If you had turned multiplayer on, restart the game before you play on.");
 }
 
 ExitCode RunHost(const LaunchOptions& options) {

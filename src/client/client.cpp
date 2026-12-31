@@ -28,12 +28,11 @@ struct Bridges {
   SessionBridge session;
   HostTrigger host;
   Log& log;
-  std::span<const uint8_t> image;
+  LoadingGuard loading;
   std::optional<TestKill> testKill;
 };
 // Null when Remuda is not running. Then every call just goes to the game.
 std::atomic<Bridges*> bridges;
-LoadingGuard loading;
 
 using PreUpdateFn = uint64_t (*)(void* self);
 PreUpdateFn originalPreUpdate;
@@ -45,14 +44,14 @@ SessionBridge::SessionHostFn originalSessionHost;
 
 uint64_t OnPreUpdate(void* self) {
   preUpdateCalls.fetch_add(1, std::memory_order_relaxed);
-  loading.BeforeUpdate();
   if (Bridges* running = bridges) {
+    running->loading.BeforeUpdate();
     running->session.OnFrame(GetTickCount64());
     if (const auto line = running->host.OnFrame()) running->log.Line(*line);
     if (running->testKill) running->testKill->OnFrame();
   }
   const uint64_t result = originalPreUpdate(self);
-  if (const Bridges* running = bridges) loading.AfterUpdate(running->image);
+  if (Bridges* running = bridges) running->loading.AfterUpdate();
   return result;
 }
 uint64_t OnSendPacket(void* self, const GameAddress* to, const uint8_t* packet, uint32_t extra) {
@@ -238,15 +237,15 @@ void RunClient(const ClientConfig& config) {
                           FunctionAt<HostTrigger::StartMultiplayerFn>(config, kStartMultiplayer),
                           running.session, relay, say),
       .log = log,
-      .image = config.image,
+      .loading = LoadingGuard(config.image),
       .testKill = {}};
   HookSet hooks;
   const bool started = Start(config, hooks, log);
   if (started) {
     // Only for finding a fault on your own PC: the file must be put there by hand.
     std::error_code error;
-    const auto askForMemory = config.logFile.parent_path() / "log-memory.txt";
-    WatchFaults(log, config.image, std::filesystem::exists(askForMemory, error));
+    const auto askForDetails = config.logFile.parent_path() / "crash-details.txt";
+    WatchFaults(log, config.image, std::filesystem::exists(askForDetails, error));
     running.testKill = MakeTestKill(config, log);
     bridges = &running;
     relay.Start(config.relayPort);
@@ -269,7 +268,9 @@ void RunClient(const ClientConfig& config) {
     const bool removed = hooks.Remove();
     bridges = nullptr;
     Sleep(kFrameEnd);
-    loading.Restore();
+    const auto loaded = Clock::now() + config.loadEnd;
+    while (running.loading.Busy() && Clock::now() < loaded) Sleep(5);
+    running.loading.Restore();
     relay.Stop();
     StopWatchingFaults();
     return removed;
