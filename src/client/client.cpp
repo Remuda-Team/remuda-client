@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <format>
+#include <optional>
 
 #include "client/fault_log.h"
 #include "client/game_memory.h"
@@ -11,6 +12,7 @@
 #include "client/log.h"
 #include "client/packet_bridge.h"
 #include "client/session_bridge.h"
+#include "client/test_kill.h"
 
 namespace remuda {
 namespace {
@@ -25,6 +27,7 @@ struct Bridges {
   SessionBridge session;
   HostTrigger host;
   Log& log;
+  std::optional<TestKill> testKill;
 };
 // Null when Remuda is not running. Then every call just goes to the game.
 std::atomic<Bridges*> bridges;
@@ -42,6 +45,7 @@ uint64_t OnPreUpdate(void* self) {
   if (Bridges* running = bridges) {
     running->session.OnFrame(GetTickCount64());
     if (const auto line = running->host.OnFrame()) running->log.Line(*line);
+    if (running->testKill) running->testKill->OnFrame();
   }
   return originalPreUpdate(self);
 }
@@ -74,6 +78,35 @@ uint64_t OnSessionHost(void* session, void* player, int mode, int publicSlots, i
                                                   originalSessionHost)
                  : originalSessionHost(session, player, mode, publicSlots, privateSlots,
                                        attributes, flags, data, size, status);
+}
+
+// F8 in the game, or the event.
+bool KillAsked(HANDLE event) {
+  static bool wasDown = false;
+  DWORD focused = 0;
+  GetWindowThreadProcessId(GetForegroundWindow(), &focused);
+  const bool down = focused == GetCurrentProcessId() && (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
+  const bool pressed = down && !wasDown;
+  wasDown = down;
+  return (event && WaitForSingleObject(event, 0) == WAIT_OBJECT_0) || pressed;
+}
+
+// Turns on the test tool if its file is there.
+std::optional<TestKill> MakeTestKill(const ClientConfig& config, Log& log) {
+  std::error_code error;
+  if (!std::filesystem::exists(config.logFile.parent_path() / "test-kill.txt", error)) return {};
+  if (!MismatchedSites(config.image, KillSites()).empty()) {
+    log.Line("test kill refused");
+    return {};
+  }
+  const auto function = [&](size_t index) {
+    return reinterpret_cast<NativeFn>(const_cast<uint8_t*>(config.image.data()) +
+                                      KillSites()[index].rva);
+  };
+  log.Line("test kill on");
+  return TestKill({function(0), function(1), function(2)},
+                  [event = config.kill] { return KillAsked(event); },
+                  [&log](const std::string& line) { log.Line(line); });
 }
 
 // How long to wait for one more frame before the hooks come out.
@@ -196,11 +229,13 @@ void RunClient(const ClientConfig& config) {
       .host = HostTrigger(config.image, FunctionAt<HostTrigger::HostSessionFn>(config, kHostSession),
                           FunctionAt<HostTrigger::StartMultiplayerFn>(config, kStartMultiplayer),
                           running.session, relay, say),
-      .log = log};
+      .log = log,
+      .testKill = {}};
   HookSet hooks;
   const bool started = Start(config, hooks, log);
   if (started) {
     WatchFaults(log, config.image);
+    running.testKill = MakeTestKill(config, log);
     bridges = &running;
     relay.Start(config.relayPort);
   }

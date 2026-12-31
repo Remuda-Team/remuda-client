@@ -50,6 +50,8 @@ struct ClientConfig {
   HANDLE stop = nullptr;
   // Set once for every request to host. Resets itself.
   HANDLE host = nullptr;
+  // Set to use the test tool in test_kill.h. Resets itself.
+  HANDLE kill = nullptr;
   std::chrono::milliseconds tickEvery{10'000};
   std::chrono::milliseconds settle{1'000};
   uint16_t relayPort = kGamePort;
