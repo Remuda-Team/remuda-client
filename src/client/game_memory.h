@@ -14,6 +14,9 @@ constexpr uint32_t kIndexHolderPointer = 0x2c456e8;
 constexpr uint32_t kHolderPlayerIndex = 0x2938;
 constexpr uint32_t kMultiplayerPointer = 0x2c456b8;
 constexpr uint32_t kMultiplayerObjects = 0x2c82688;
+// What the game is doing: 3 playing, 4 paused, 5 loading, 6 quitting.
+constexpr uint32_t kGameState = 0x22d9bd0;
+constexpr int kGameLoading = 5;
 // In the object that runs the game's own multiplayer system. A byte.
 constexpr uint32_t kMultiplayerStarted = 0x1634;
 // In the manager.

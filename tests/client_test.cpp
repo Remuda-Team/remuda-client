@@ -165,6 +165,21 @@ TEST_CASE("calls are counted and passed through unchanged") {
   CHECK(client.Lines().front() == "start build_sites=ok");
 }
 
+TEST_CASE("multiplayer is hidden while the game loads, and stopping puts it back") {
+  FakeGame game;
+  std::vector<uint8_t> multiplayer(0x1700);
+  multiplayer[0x1634] = 1;
+  game.Commit(0x2c456b8);
+  game.Commit(0x22d9bd0);
+  game.Put(0x2c456b8, multiplayer.data());
+  game.Put(0x22d9bd0, 5);
+  RunningClient client(game, kFakeSites);
+  CHECK(game.PreUpdate(100) == 107);
+  CHECK(multiplayer[0x1634] == 0);
+  client.Stop();
+  CHECK(multiplayer[0x1634] == 1);
+}
+
 TEST_CASE("session requests go to the game when nobody asked to host") {
   FakeGame game;
   RunningClient client(game, kFakeSites);

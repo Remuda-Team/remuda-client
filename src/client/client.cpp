@@ -9,6 +9,7 @@
 #include "client/game_memory.h"
 #include "client/hook_set.h"
 #include "client/host_trigger.h"
+#include "client/loading_guard.h"
 #include "client/log.h"
 #include "client/packet_bridge.h"
 #include "client/session_bridge.h"
@@ -27,10 +28,12 @@ struct Bridges {
   SessionBridge session;
   HostTrigger host;
   Log& log;
+  std::span<const uint8_t> image;
   std::optional<TestKill> testKill;
 };
 // Null when Remuda is not running. Then every call just goes to the game.
 std::atomic<Bridges*> bridges;
+LoadingGuard loading;
 
 using PreUpdateFn = uint64_t (*)(void* self);
 PreUpdateFn originalPreUpdate;
@@ -42,12 +45,15 @@ SessionBridge::SessionHostFn originalSessionHost;
 
 uint64_t OnPreUpdate(void* self) {
   preUpdateCalls.fetch_add(1, std::memory_order_relaxed);
+  loading.BeforeUpdate();
   if (Bridges* running = bridges) {
     running->session.OnFrame(GetTickCount64());
     if (const auto line = running->host.OnFrame()) running->log.Line(*line);
     if (running->testKill) running->testKill->OnFrame();
   }
-  return originalPreUpdate(self);
+  const uint64_t result = originalPreUpdate(self);
+  if (const Bridges* running = bridges) loading.AfterUpdate(running->image);
+  return result;
 }
 uint64_t OnSendPacket(void* self, const GameAddress* to, const uint8_t* packet, uint32_t extra) {
   sendPacketCalls.fetch_add(1, std::memory_order_relaxed);
@@ -111,6 +117,8 @@ std::optional<TestKill> MakeTestKill(const ClientConfig& config, Log& log) {
 
 // How long to wait for one more frame before the hooks come out.
 constexpr auto kLastFrame = std::chrono::seconds(1);
+// And how long a frame that already began may take to leave our code.
+constexpr DWORD kFrameEnd = 50;
 
 // How the session we asked for is doing. -1 means it is gone or could not be read.
 std::string FormatSession(const Bridges& running) {
@@ -230,6 +238,7 @@ void RunClient(const ClientConfig& config) {
                           FunctionAt<HostTrigger::StartMultiplayerFn>(config, kStartMultiplayer),
                           running.session, relay, say),
       .log = log,
+      .image = config.image,
       .testKill = {}};
   HookSet hooks;
   const bool started = Start(config, hooks, log);
@@ -256,6 +265,8 @@ void RunClient(const ClientConfig& config) {
     if (!idle()) log.Line("request left waiting");
     const bool removed = hooks.Remove();
     bridges = nullptr;
+    Sleep(kFrameEnd);
+    loading.Restore();
     relay.Stop();
     StopWatchingFaults();
     return removed;
