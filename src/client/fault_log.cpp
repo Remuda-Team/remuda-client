@@ -1,8 +1,11 @@
 #include "client/fault_log.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <utility>
+
+#include "client/game_memory.h"
 
 namespace remuda {
 namespace {
@@ -40,6 +43,24 @@ void AppendPlace(FaultText& text, uint64_t place, std::span<const uint8_t> image
   } else {
     AppendHex(text, place);
   }
+}
+
+std::array<std::pair<std::string_view, uint64_t>, 15> Registers(const CONTEXT& context) {
+  return {{{"rax", context.Rax},
+           {"rcx", context.Rcx},
+           {"rdx", context.Rdx},
+           {"rbx", context.Rbx},
+           {"rbp", context.Rbp},
+           {"rsi", context.Rsi},
+           {"rdi", context.Rdi},
+           {"r8", context.R8},
+           {"r9", context.R9},
+           {"r10", context.R10},
+           {"r11", context.R11},
+           {"r12", context.R12},
+           {"r13", context.R13},
+           {"r14", context.R14},
+           {"r15", context.R15}}};
 }
 
 // Follows the chain of calls outwards. It works on a copy, so the game notices nothing. The stack
@@ -98,6 +119,10 @@ LONG CALLBACK OnException(EXCEPTION_POINTERS* info) {
     uint64_t calls[kMaxCalls];
     const size_t count = FindCalls(*info->ContextRecord, calls);
     WriteLine(file, FormatCalls({calls, count}, image).Text());
+    for (const auto& [name, value] : Registers(*info->ContextRecord)) {
+      const FaultText memory = FormatMemory(name, value, image);
+      if (memory.size != 0) WriteLine(file, memory.Text());
+    }
   }
   describing = false;
   return EXCEPTION_CONTINUE_SEARCH;
@@ -121,13 +146,12 @@ FaultText FormatFault(const EXCEPTION_RECORD& record, std::span<const uint8_t> i
 }
 
 FaultText FormatRegisters(const CONTEXT& context) {
-  const std::pair<std::string_view, uint64_t> registers[] = {
-      {" rax=", context.Rax}, {" rcx=", context.Rcx}, {" rdx=", context.Rdx}, {" r8=", context.R8},
-      {" r9=", context.R9},   {" r10=", context.R10}, {" r11=", context.R11}};
   FaultText text;
   Append(text, "registers");
-  for (const auto& [name, value] : registers) {
+  for (const auto& [name, value] : Registers(context)) {
+    Append(text, " ");
     Append(text, name);
+    Append(text, "=");
     AppendHex(text, value);
   }
   return text;
@@ -139,6 +163,28 @@ FaultText FormatCalls(std::span<const uint64_t> calls, std::span<const uint8_t> 
   for (const uint64_t call : calls) {
     Append(text, " ");
     AppendPlace(text, call, image);
+  }
+  return text;
+}
+
+FaultText FormatMemory(std::string_view name, uint64_t place, std::span<const uint8_t> image) {
+  constexpr uint64_t kBefore = 64;
+  uint64_t values[16] = {};
+  const uint64_t from = (place & ~uint64_t{7}) - kBefore;
+  const auto start = reinterpret_cast<uint64_t>(image.data());
+  FaultText text;
+  // Too close to the start or the end of all addresses, or in reach of the program itself.
+  if (place < 0x10000 || from + sizeof(values) < from ||
+      (from + sizeof(values) > start && from < start + image.size()) || !SafeRead(from, values)) {
+    return text;
+  }
+  Append(text, "memory ");
+  Append(text, name);
+  Append(text, " from=");
+  AppendHex(text, from);
+  for (const uint64_t value : values) {
+    Append(text, " ");
+    AppendPlace(text, value, image);
   }
   return text;
 }

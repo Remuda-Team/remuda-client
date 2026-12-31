@@ -2,6 +2,8 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <format>
 #include <sstream>
 
 #include "support.h"
@@ -31,6 +33,12 @@ EXCEPTION_RECORD At(const void* place, DWORD code, ULONG_PTR access, ULONG_PTR a
   record.ExceptionInformation[0] = access;
   record.ExceptionInformation[1] = address;
   return record;
+}
+
+size_t CrashesIn(const std::filesystem::path& file) {
+  const auto lines = ReadLines(file);
+  return std::count_if(lines.begin(), lines.end(),
+                       [](const std::string& line) { return line.starts_with("exception "); });
 }
 
 }  // namespace
@@ -71,7 +79,31 @@ TEST_CASE("the calls that led to a crash are listed by their place in the game")
   context.R10 = 6;
   context.R11 = 0xab;
   CHECK(FormatRegisters(context).Text() ==
-        "registers rax=0x1 rcx=0x2 rdx=0x3 r8=0x4 r9=0x5 r10=0x6 r11=0xab");
+        "registers rax=0x1 rcx=0x2 rdx=0x3 rbx=0x0 rbp=0x0 rsi=0x0 rdi=0x0 r8=0x4 r9=0x5 "
+        "r10=0x6 r11=0xab r12=0x0 r13=0x0 r14=0x0 r15=0x0");
+}
+
+TEST_CASE("the memory around a register is described, except the game's own") {
+  alignas(16) uint64_t memory[16] = {};
+  std::vector<uint8_t> image(0x100);
+  const auto start = reinterpret_cast<uint64_t>(image.data());
+  const auto middle = reinterpret_cast<uint64_t>(&memory[8]);
+  memory[0] = 0xa;
+  memory[7] = start + 0x20;
+  memory[8] = 0x7ff600000000;
+  memory[15] = 0xb;
+  const std::string text(FormatMemory("r11", middle + 3, image).Text());
+  CHECK(text == std::format("memory r11 from={:#x} 0xa 0x0 0x0 0x0 0x0 0x0 0x0 game+0x20 "
+                            "0x7ff600000000 0x0 0x0 0x0 0x0 0x0 0x0 0xb",
+                            middle - 64));
+  // Nothing in the program itself is read, and an address that leads nowhere is left out.
+  CHECK(FormatMemory("rax", start + 0x10, image).Text().empty());
+  CHECK(FormatMemory("rax", 0, {}).Text().empty());
+  CHECK(FormatMemory("rax", 0x10, {}).Text().empty());
+  CHECK(FormatMemory("rax", ~uint64_t{0}, {}).Text().empty());
+  // The longest line is still whole.
+  std::fill(std::begin(memory), std::end(memory), ~uint64_t{0});
+  CHECK(FormatMemory("r11", middle, {}).Text().ends_with(" 0xffffffffffffffff"));
 }
 
 TEST_CASE("crashes are logged and always passed on") {
@@ -84,7 +116,8 @@ TEST_CASE("crashes are logged and always passed on") {
   WatchFaults(log, {});
   CHECK(Raise(kReadError));
   auto lines = ReadLines(file);
-  REQUIRE(lines.size() == 3);
+  REQUIRE(lines.size() >= 3);
+  CHECK(CrashesIn(file) == 1);
   CHECK(lines[0].starts_with("exception code=0xc0000005 at=0x"));
   CHECK(lines[0].ends_with(" access=read address=0x8"));
   CHECK(lines[1].starts_with("registers rax="));
@@ -98,20 +131,23 @@ TEST_CASE("crashes are logged and always passed on") {
     found = found || (place > program && place < program + 0x1000000);
   }
   CHECK(found);
+  // At least one register leads to memory, such as the details of the exception.
+  REQUIRE(lines.size() > 3);
+  for (size_t i = 3; i < lines.size(); ++i) CHECK(lines[i].starts_with("memory r"));
   // Programs use exceptions for ordinary things too. Those are not logged.
   CHECK(Raise(0xe06d7363));
   CHECK(Raise(0x406d1388));
-  CHECK(ReadLines(file).size() == 3);
+  CHECK(CrashesIn(file) == 1);
 
   // A program that keeps failing does not fill the disk.
   for (int i = 0; i < 50; ++i) CHECK(Raise(kReadError));
-  CHECK(ReadLines(file).size() == 24);
+  CHECK(CrashesIn(file) == 8);
 
   StopWatchingFaults();
   WatchFaults(log, {});
   CHECK(Raise(kReadError));
-  CHECK(ReadLines(file).size() == 27);
+  CHECK(CrashesIn(file) == 9);
   StopWatchingFaults();
   CHECK(Raise(kReadError));
-  CHECK(ReadLines(file).size() == 27);
+  CHECK(CrashesIn(file) == 9);
 }

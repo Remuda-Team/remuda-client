@@ -15,7 +15,7 @@ namespace remuda {
 
 // Text on the stack, because memory may not be usable during a crash.
 struct FaultText {
-  char buffer[400] = {};
+  char buffer[480] = {};
   size_t size = 0;
   std::string_view Text() const { return {buffer, size}; }
 };
@@ -27,6 +27,10 @@ FaultText FormatRegisters(const CONTEXT& context);
 // The functions that were running, the innermost first.
 constexpr size_t kMaxCalls = 20;
 FaultText FormatCalls(std::span<const uint64_t> calls, std::span<const uint8_t> image);
+
+// The 64 bytes before and after the place a register points to, for finding out whose memory was
+// damaged. Empty if it points into the game's program, or nowhere.
+FaultText FormatMemory(std::string_view name, uint64_t place, std::span<const uint8_t> image);
 
 // Logs the first few exceptions that usually mean a crash. `log` must stay open until
 // StopWatchingFaults.
