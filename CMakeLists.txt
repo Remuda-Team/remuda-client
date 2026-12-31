@@ -37,15 +37,26 @@ target_link_libraries(remuda_client_lib PUBLIC remuda_core PRIVATE minhook)
 add_library(remuda_client SHARED src/client/dllmain.cpp)
 target_link_libraries(remuda_client PRIVATE remuda_client_lib)
 
+add_library(remuda_launcher_lib STATIC src/launcher/game_process.cpp src/launcher/launcher.cpp)
+target_link_libraries(remuda_launcher_lib PUBLIC remuda_core)
+
+add_executable(remuda-launch src/launcher/main.cpp)
+target_link_libraries(remuda-launch PRIVATE remuda_launcher_lib shell32)
+add_dependencies(remuda-launch remuda_client)
+
 enable_testing()
 add_executable(dummy_game WIN32 tests/dummy_game.cpp)
 target_link_libraries(dummy_game PRIVATE remuda_options)
-add_executable(remuda_tests
-  tests/main.cpp tests/support.cpp tests/build_id_test.cpp tests/client_test.cpp
-  tests/hook_set_test.cpp tests/hook_sites_test.cpp)
-target_link_libraries(remuda_tests PRIVATE remuda_client_lib doctest::doctest)
+set(TEST_PARTS build_id client hook_set hook_sites launcher)
+list(TRANSFORM TEST_PARTS REPLACE "(.+)" "tests/\\1_test.cpp" OUTPUT_VARIABLE TEST_FILES)
+add_executable(remuda_tests tests/main.cpp tests/support.cpp ${TEST_FILES})
+target_link_libraries(remuda_tests PRIVATE
+  remuda_client_lib remuda_launcher_lib doctest::doctest)
 add_dependencies(remuda_tests remuda_client dummy_game)
-add_test(NAME remuda_tests COMMAND remuda_tests)
+# One test per file, so that they can run side by side.
+foreach(part IN LISTS TEST_PARTS)
+  add_test(NAME ${part} COMMAND remuda_tests "--source-file=*${part}_test.cpp")
+endforeach()
 
 find_package(Git REQUIRED)
 add_test(NAME no_game_files
@@ -62,3 +73,6 @@ add_test(NAME check_sites_rejects_a_text_file
   COMMAND remuda-check-sites ${CMAKE_SOURCE_DIR}/LICENSE)
 set_tests_properties(check_sites_rejects_a_text_file PROPERTIES
   PASS_REGULAR_EXPRESSION "could not be read")
+add_test(NAME launcher_explains_unknown_options COMMAND remuda-launch --unknown)
+set_tests_properties(launcher_explains_unknown_options PROPERTIES
+  PASS_REGULAR_EXPRESSION "usage: remuda-launch")

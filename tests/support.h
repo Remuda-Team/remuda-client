@@ -29,6 +29,7 @@ class ChildProcess {
   ChildProcess(const ChildProcess&) = delete;
   ~ChildProcess();
   uint32_t Pid() const { return pid_; }
+  HANDLE Handle() const { return process_; }
   bool Running() const;
   bool WaitForExit(std::chrono::milliseconds timeout) const;
 
