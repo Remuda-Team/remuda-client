@@ -21,9 +21,12 @@ namespace {
 
 std::filesystem::path Dll() { return BinFolder() / "remuda_client.dll"; }
 
-// A folder with its own copy of the dummy game, so each test finds only its own programs.
+// A folder with its own copy of the dummy game. The launcher finds programs by name, so the name
+// holds this program's ID: another test run at the same time must not find it.
 struct GameFolder {
-  explicit GameFolder(const std::wstring& name) : folder(name), exeName(name + L".exe") {
+  explicit GameFolder(const std::wstring& name)
+      : folder(name),
+        exeName(name + L"-" + std::to_wstring(GetCurrentProcessId()) + L".exe") {
     std::filesystem::copy(BinFolder() / "dummy_game.exe", folder.Path() / exeName);
   }
   std::unique_ptr<ChildProcess> Start(const std::vector<std::wstring>& arguments = {}) const {
@@ -65,7 +68,10 @@ TEST_CASE("every copy of a running program is found, whatever the letter case") 
   CHECK(FindProcesses(game.exeName).empty());
   auto one = game.Start();
   auto two = game.Start();
-  CHECK(FindProcesses(L"remudafind.EXE").size() == 2);
+  std::wstring otherCase = game.exeName;
+  CharUpperW(otherCase.data());
+  REQUIRE(otherCase != game.exeName);
+  CHECK(FindProcesses(otherCase).size() == 2);
 }
 
 TEST_CASE("the program path keeps spaces and accents") {
@@ -158,6 +164,7 @@ TEST_CASE("the launcher starts the game itself and reports a client that refuses
   launch.options.startGame = [&] { process = game.Start({L"--window-after-ms", L"200"}); };
   CHECK(RunLauncher(launch.options) == kWrongVersion);
   CHECK(launch.Said("This version of the game isn't supported yet. Remuda did not load."));
+  REQUIRE(process);
   CHECK(process->Running());
 }
 
