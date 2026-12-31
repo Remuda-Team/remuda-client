@@ -37,4 +37,4 @@ No protection reacted in any run. The game's online check was not answered.
 - The exact place in the game that damages memory after a death was not found.
 - The final run used a new Normal game without saving. The fix was not tried with other modes or an older save.
 - After the server stops, the game must be restarted before it can host again.
-- Crash logs contain pieces of the game's memory. Do not share them.
+- The crash logs from these tests contain pieces of the game's memory. Do not share them. Remuda no longer logs memory unless a file called `log-memory.txt` is beside the log.

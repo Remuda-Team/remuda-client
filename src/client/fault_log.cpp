@@ -16,6 +16,7 @@ std::atomic<HANDLE> logFile = INVALID_HANDLE_VALUE;
 std::atomic<const uint8_t*> imageStart;
 std::atomic<size_t> imageSize;
 std::atomic<int> faults;
+std::atomic<bool> logMemory;
 void* handler;
 
 void Append(FaultText& text, std::string_view part) {
@@ -119,9 +120,11 @@ LONG CALLBACK OnException(EXCEPTION_POINTERS* info) {
     uint64_t calls[kMaxCalls];
     const size_t count = FindCalls(*info->ContextRecord, calls);
     WriteLine(file, FormatCalls({calls, count}, image).Text());
-    for (const auto& [name, value] : Registers(*info->ContextRecord)) {
-      const FaultText memory = FormatMemory(name, value, image);
-      if (memory.size != 0) WriteLine(file, memory.Text());
+    if (logMemory) {
+      for (const auto& [name, value] : Registers(*info->ContextRecord)) {
+        const FaultText memory = FormatMemory(name, value, image);
+        if (memory.size != 0) WriteLine(file, memory.Text());
+      }
     }
   }
   describing = false;
@@ -189,11 +192,12 @@ FaultText FormatMemory(std::string_view name, uint64_t place, std::span<const ui
   return text;
 }
 
-void WatchFaults(const Log& log, std::span<const uint8_t> image) {
+void WatchFaults(const Log& log, std::span<const uint8_t> image, bool memory) {
   StopWatchingFaults();
   imageStart = image.data();
   imageSize = image.size();
   faults = 0;
+  logMemory = memory;
   logFile = log.File();
   // Last in line, so whatever the game's own handlers deal with never gets here.
   handler = AddVectoredExceptionHandler(0, OnException);

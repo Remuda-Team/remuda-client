@@ -131,9 +131,8 @@ TEST_CASE("crashes are logged and always passed on") {
     found = found || (place > program && place < program + 0x1000000);
   }
   CHECK(found);
-  // At least one register leads to memory, such as the details of the exception.
-  REQUIRE(lines.size() > 3);
-  for (size_t i = 3; i < lines.size(); ++i) CHECK(lines[i].starts_with("memory r"));
+  // Nothing from the game's memory, unless somebody asks for it.
+  CHECK(lines.size() == 3);
   // Programs use exceptions for ordinary things too. Those are not logged.
   CHECK(Raise(0xe06d7363));
   CHECK(Raise(0x406d1388));
@@ -150,4 +149,17 @@ TEST_CASE("crashes are logged and always passed on") {
   StopWatchingFaults();
   CHECK(Raise(kReadError));
   CHECK(CrashesIn(file) == 9);
+}
+
+TEST_CASE("pieces of memory are logged when asked for") {
+  TempFolder folder(L"fault-memory");
+  const auto file = folder.Path() / "client.log";
+  Log log(file);
+  WatchFaults(log, {}, true);
+  CHECK(Raise(kReadError));
+  StopWatchingFaults();
+  // At least one register leads to memory, such as the details of the exception.
+  const auto lines = ReadLines(file);
+  REQUIRE(lines.size() > 3);
+  for (size_t i = 3; i < lines.size(); ++i) CHECK(lines[i].starts_with("memory r"));
 }

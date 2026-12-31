@@ -243,7 +243,10 @@ void RunClient(const ClientConfig& config) {
   HookSet hooks;
   const bool started = Start(config, hooks, log);
   if (started) {
-    WatchFaults(log, config.image);
+    // Only for finding a fault on your own PC: the file must be put there by hand.
+    std::error_code error;
+    const auto askForMemory = config.logFile.parent_path() / "log-memory.txt";
+    WatchFaults(log, config.image, std::filesystem::exists(askForMemory, error));
     running.testKill = MakeTestKill(config, log);
     bridges = &running;
     relay.Start(config.relayPort);

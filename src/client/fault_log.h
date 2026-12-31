@@ -33,8 +33,9 @@ FaultText FormatCalls(std::span<const uint64_t> calls, std::span<const uint8_t> 
 FaultText FormatMemory(std::string_view name, uint64_t place, std::span<const uint8_t> image);
 
 // Logs the first few exceptions that usually mean a crash. `log` must stay open until
-// StopWatchingFaults.
-void WatchFaults(const Log& log, std::span<const uint8_t> image);
+// StopWatchingFaults. With `memory`, the log also gets pieces of the game's memory, which may hold
+// private things. That is for finding a fault on your own PC, and never on by default.
+void WatchFaults(const Log& log, std::span<const uint8_t> image, bool memory = false);
 void StopWatchingFaults();
 
 // To be called when the game's process ends in an orderly way. Does nothing if nobody is watching.
