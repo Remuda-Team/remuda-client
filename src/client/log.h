@@ -16,6 +16,7 @@ class Log {
   Log& operator=(const Log&) = delete;
   ~Log();
 
+  bool IsOpen() const { return file_ != INVALID_HANDLE_VALUE; }
   void Line(std::string_view text);
 
  private:

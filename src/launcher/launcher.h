@@ -18,6 +18,10 @@ enum ExitCode {
   kAccessDenied = 6,
   kFailed = 7,
   kGameDidNotStart = 8,
+  kClosedWhileLoading = 9,
+  kHooksChanged = 10,
+  kUnclear = 11,
+  kNoLog = 12,
 };
 
 struct LaunchOptions {
@@ -30,6 +34,8 @@ struct LaunchOptions {
   std::chrono::milliseconds startTimeout = std::chrono::minutes(5);
   // How long to wait for the game to come back if it closes before showing a window.
   std::chrono::milliseconds restartGrace = std::chrono::seconds(60);
+  // How long the game's window must have been open before the client is loaded.
+  std::chrono::milliseconds windowSteady = std::chrono::seconds(5);
 };
 
 // Waits for the game, checks it, and loads the client into it.

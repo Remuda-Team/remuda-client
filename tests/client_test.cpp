@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <cstring>
+#include <fstream>
 #include <thread>
 
 #include "support.h"
@@ -58,18 +59,20 @@ class FakeGame {
 // Runs the client on its own thread, as it does in the game, and stops it at the end.
 class RunningClient {
  public:
-  RunningClient(const FakeGame& game, std::span<const HookSite> sites)
+  RunningClient(const FakeGame& game, std::span<const HookSite> sites,
+                std::chrono::milliseconds tickEvery = 20ms, const std::string& logFolder = "logs")
       : folder_(L"client"),
         ready_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
         stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
     ClientConfig config{.image = game.Image(),
                         .sites = sites,
-                        .logFile = folder_.Path() / "logs" / "client.log",
+                        .logFile = folder_.Path() / logFolder / "client.log",
                         .ready = ready_,
                         .stop = stop_,
-                        .tickEvery = 20ms,
+                        .tickEvery = tickEvery,
                         .settle = 1ms};
     log_ = config.logFile;
+    std::ofstream(folder_.Path() / "a file") << "x";
     thread_ = std::thread([config] { RunClient(config); });
     REQUIRE(WaitForSingleObject(ready_, 5000) == WAIT_OBJECT_0);
   }
@@ -153,7 +156,43 @@ TEST_CASE("a hook that is overwritten is reported once and never put back") {
   CHECK(CountStarting(client.Lines(), "tick") >= 1);
   CHECK(client.Lines().back().starts_with("HOOK_CHANGED"));
   CHECK(std::memcmp(game.At(0x1000), kPlusSeven.data(), 16) == 0);
+  // The other two hooks are taken out too: the game has reacted, so Remuda gets out of the way.
+  CHECK(client.Lines().back().ends_with(" removed=1"));
+  CHECK(std::memcmp(game.At(0x1100), kFourth.data(), 16) == 0);
+  CHECK(std::memcmp(game.At(0x1200), kFourth.data(), 16) == 0);
   client.Stop();
+  CHECK(client.Lines().back() == "stop removed=1");
+}
+
+TEST_CASE("a hook that is overwritten just before stopping is still reported") {
+  FakeGame game;
+  RunningClient client(game, kFakeSites, 1h);
+  *game.At(0x1100) = 0xcc;
+  client.Stop();
+  const auto lines = client.Lines();
+  REQUIRE(lines.size() == 3);
+  CHECK(lines[1].starts_with("HOOK_CHANGED t="));
+  CHECK(lines[2] == "stop removed=0");
+  CHECK(*game.At(0x1100) == 0xcc);
+}
+
+TEST_CASE("without a log nothing is hooked") {
+  FakeGame game;
+  RunningClient client(game, kFakeSites, 20ms, "a file");
+  CHECK(std::memcmp(game.At(0x1000), kPlusSeven.data(), 16) == 0);
+  CHECK(std::memcmp(game.At(0x1200), kFourth.data(), 16) == 0);
+}
+
+// Cannot be undone, so CTest runs this one in a program of its own.
+TEST_CASE("locked: hooks that cannot be taken out are not reported as removed" *
+          doctest::skip()) {
+  FakeGame game;
+  RunningClient client(game, kFakeSites);
+  PROCESS_MITIGATION_DYNAMIC_CODE_POLICY policy{};
+  policy.ProhibitDynamicCode = 1;
+  REQUIRE(SetProcessMitigationPolicy(ProcessDynamicCodePolicy, &policy, sizeof(policy)));
+  client.Stop();
+  CHECK(*game.At(0x1000) == 0xe9);
   CHECK(client.Lines().back() == "stop removed=0");
 }
 

@@ -72,6 +72,30 @@ TEST_CASE("one bad target leaves nothing hooked") {
   CHECK(callAdd(2, 3) == 5);
 }
 
+TEST_CASE("one target that cannot be written leaves nothing hooked") {
+  // Memory that can be run, but that Windows refuses to make writable.
+  HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_EXECUTE_READWRITE, 0,
+                                      4096, nullptr);
+  void* writable = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0);
+  void* locked = MapViewOfFile(section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, 0, 0);
+  REQUIRE(writable);
+  REQUIRE(locked);
+  std::memset(writable, 0x90, 64);  // does nothing, sixty-four times
+
+  HookSet set;
+  void* unused = nullptr;
+  const HookRequest requests[] = {AddRequest(),
+                                  {locked, reinterpret_cast<void*>(AddPlusOne), &unused}};
+  CHECK_FALSE(set.Install(requests));
+  CHECK(callAdd(2, 3) == 5);
+  // A thread may have entered the detour in between, so the way back must still exist.
+  CHECK(originalAdd(2, 3) == 5);
+
+  UnmapViewOfFile(locked);
+  UnmapViewOfFile(writable);
+  CloseHandle(section);
+}
+
 TEST_CASE("the same target twice is refused") {
   HookSet set;
   const HookRequest requests[] = {AddRequest(), AddRequest()};

@@ -66,6 +66,8 @@ std::string Join(const std::vector<std::string>& names) {
 
 // Hooks the sites, or logs why not.
 bool Start(const ClientConfig& config, HookSet& hooks, Log& log) {
+  // Without a log nobody could tell what Remuda did, so it does nothing.
+  if (!log.IsOpen()) return false;
   const auto bad = MismatchedSites(config.image, config.sites);
   if (!bad.empty()) {
     log.Line("refused sites=" + Join(bad));
@@ -83,7 +85,8 @@ bool Start(const ClientConfig& config, HookSet& hooks, Log& log) {
   sendPacketCalls = 0;
   unpackCalls = 0;
   if (!hooks.Install(requests)) {
-    log.Line("refused hooks=failed");
+    const int removed = hooks.Remove() ? 1 : 0;
+    log.Line(std::format("refused hooks={} removed={}", hooks.Error(), removed));
     return false;
   }
   log.Line("start build_sites=ok");
@@ -132,23 +135,29 @@ void RunClient(const ClientConfig& config) {
   if (!started) return;
 
   const auto begin = Clock::now();
+  const auto seconds = [&] {
+    return std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - begin).count();
+  };
   const auto wait = static_cast<DWORD>(config.tickEvery.count());
   bool intact = true;
+  // Something in the game undid a hook. Say so, take out the rest, and never put them back.
+  const auto reportChange = [&] {
+    const auto when = seconds();
+    log.Line(std::format("HOOK_CHANGED t={} removed={}", when, hooks.Remove() ? 1 : 0));
+  };
+
   for (int count = 1; intact && WaitForSingleObject(config.stop, wait) == WAIT_TIMEOUT; ++count) {
     intact = hooks.Intact();
-    const auto seconds =
-        std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - begin).count();
-    log.Line(FormatTick({seconds, preUpdateCalls, sendPacketCalls, unpackCalls, intact}));
+    log.Line(FormatTick({seconds(), preUpdateCalls, sendPacketCalls, unpackCalls, intact}));
     if (count % 6 == 0) log.Line(FormatProbe(ReadProbe(config.image)));
-    // Something in the game undid a hook. Say so, and never put it back.
-    if (!intact) log.Line(std::format("HOOK_CHANGED t={}", seconds));
+    if (!intact) reportChange();
   }
 
   WaitForSingleObject(config.stop, INFINITE);
-  intact = hooks.Intact();
-  hooks.Remove();
+  if (intact && !hooks.Intact()) reportChange();
+  const bool removed = hooks.Remove();
   Sleep(static_cast<DWORD>(config.settle.count()));
-  log.Line(std::format("stop removed={}", intact ? 1 : 0));
+  log.Line(std::format("stop removed={}", removed ? 1 : 0));
 }
 
 }  // namespace remuda

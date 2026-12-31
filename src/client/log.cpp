@@ -12,11 +12,11 @@ Log::Log(const std::filesystem::path& file) {
 }
 
 Log::~Log() {
-  if (file_ != INVALID_HANDLE_VALUE) CloseHandle(file_);
+  if (IsOpen()) CloseHandle(file_);
 }
 
 void Log::Line(std::string_view text) {
-  if (file_ == INVALID_HANDLE_VALUE) return;
+  if (!IsOpen()) return;
   std::string line(text);
   line += '\n';
   DWORD written = 0;

@@ -42,6 +42,7 @@ struct Launch {
     options.print = [this](const std::string& line) { output += line + "\n"; };
     options.startTimeout = 5s;
     options.restartGrace = 300ms;
+    options.windowSteady = 100ms;
   }
   bool Said(const std::string& text) const { return output.find(text) != std::string::npos; }
   LaunchOptions options;
@@ -75,19 +76,29 @@ TEST_CASE("the program path keeps spaces and accents") {
   CHECK(std::filesystem::equivalent(*path, game.folder.Path() / game.exeName));
 }
 
-TEST_CASE("waiting for a window") {
+TEST_CASE("waiting for the main window") {
   GameFolder game(L"RemudaWindow");
   SUBCASE("it appears late") {
-    auto process = game.Start({L"--window-after-ms", L"300"});
-    CHECK_FALSE(WaitForVisibleWindow(process->Pid(), 50ms));
-    CHECK(WaitForVisibleWindow(process->Pid(), 5s));
+    auto process = game.Start({L"--window-after-ms", L"300", L"--title", L"The game"});
+    CHECK_FALSE(WaitForMainWindow(process->Pid(), 50ms, 0ms).has_value());
+    CHECK(WaitForMainWindow(process->Pid(), 5s, 100ms) == L"The game [RemudaDummyGame]");
   }
   SUBCASE("the program ends first") {
     auto process = game.Start({L"--exit-after-ms", L"1"});
     REQUIRE(process->WaitForExit(5s));
     const auto begin = std::chrono::steady_clock::now();
-    CHECK_FALSE(WaitForVisibleWindow(process->Pid(), 5s));
+    CHECK_FALSE(WaitForMainWindow(process->Pid(), 5s, 0ms).has_value());
     CHECK(std::chrono::steady_clock::now() - begin < 2s);
+  }
+  SUBCASE("a window that soon goes away does not count") {
+    auto process = game.Start({L"--splash-ms", L"300", L"--window-after-ms", L"1000", L"--title",
+                               L"The game"});
+    CHECK_FALSE(WaitForMainWindow(process->Pid(), 1000ms, 600ms).has_value());
+    CHECK(WaitForMainWindow(process->Pid(), 5s, 100ms) == L"The game [RemudaDummyGame]");
+  }
+  SUBCASE("a small box does not count") {
+    auto process = game.Start({L"--size", L"200"});
+    CHECK_FALSE(WaitForMainWindow(process->Pid(), 500ms, 0ms).has_value());
   }
 }
 
@@ -106,7 +117,7 @@ TEST_CASE("other mods are listed, and ordinary files are not") {
 TEST_CASE("loading the client") {
   GameFolder game(L"Remuda l\u00f6ad test");
   auto process = game.Start();
-  REQUIRE(WaitForVisibleWindow(process->Pid(), 5s));
+  REQUIRE(WaitForMainWindow(process->Pid(), 5s, 0ms).has_value());
 
   SUBCASE("works once, and a second try is recognised") {
     CHECK(LoadClient(process->Pid(), Dll()) == LoadResult::Loaded);
@@ -253,4 +264,50 @@ TEST_CASE("the client's log decides the answer once it says it is ready") {
   std::ofstream(logFile) << "start build_sites=ok\nstop removed=1\n";
   CHECK(WaitForClient(process->Pid(), dll, 5s) == ClientAnswer::Failed);
   CloseHandle(ready);
+}
+
+TEST_CASE("the launcher tells every answer of the client apart") {
+  GameFolder game(L"RemudaAnswers");
+  const auto dll = game.folder.Path() / "remuda_client.dll";
+  std::filesystem::copy(BinFolder() / "fake_client.dll", dll);
+  auto process = game.Start();
+  Launch launch(game);
+  launch.options.clientDll = dll;
+  std::string answer;
+  ExitCode expected = kLoaded;
+  std::string message;
+  SUBCASE("started") {
+    answer = "start build_sites=ok\ntick t=10\n";
+    message = "Remuda is loaded.";
+  }
+  SUBCASE("could not hook") {
+    answer = "refused hooks=MH_ERROR_MEMORY_PROTECT removed=1\n";
+    expected = kFailed;
+    message = "Remuda could not load. See the log.";
+  }
+  SUBCASE("hooks were changed") {
+    answer = "start build_sites=ok\nHOOK_CHANGED t=10 removed=1\n";
+    expected = kHooksChanged;
+    message = "Something in the game changed Remuda's hooks, so Remuda stopped.";
+  }
+  SUBCASE("no log") {
+    answer = "no log";
+    expected = kNoLog;
+    message = "Remuda could not write its log, and it does not run without one.";
+  }
+  SUBCASE("the game closes while the client is loading") {
+    answer = "end while loading";
+    expected = kClosedWhileLoading;
+    message = "This may be a reaction to Remuda. Do not try again";
+  }
+  SUBCASE("the game closes just after") {
+    answer = "end after loading";
+    expected = kClosedWhileLoading;
+    message = "This may be a reaction to Remuda. Do not try again";
+  }
+  std::ofstream(game.folder.Path() / "answer.txt", std::ios::binary) << answer;
+  CHECK(RunLauncher(launch.options) == expected);
+  CHECK_MESSAGE(launch.Said(message), launch.output);
+  // The program keeps the library open, so end it before its folder is deleted.
+  process.reset();
 }

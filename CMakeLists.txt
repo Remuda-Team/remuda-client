@@ -52,11 +52,17 @@ list(TRANSFORM TEST_PARTS REPLACE "(.+)" "tests/\\1_test.cpp" OUTPUT_VARIABLE TE
 add_executable(remuda_tests tests/main.cpp tests/support.cpp ${TEST_FILES})
 target_link_libraries(remuda_tests PRIVATE
   remuda_client_lib remuda_launcher_lib doctest::doctest)
-add_dependencies(remuda_tests remuda_client dummy_game)
+add_library(fake_client SHARED tests/fake_client.cpp)
+target_link_libraries(fake_client PRIVATE remuda_options)
+add_dependencies(remuda_tests remuda_client dummy_game fake_client)
 # One test per file, so that they can run side by side.
 foreach(part IN LISTS TEST_PARTS)
   add_test(NAME ${part} COMMAND remuda_tests "--source-file=*${part}_test.cpp")
 endforeach()
+
+add_test(NAME client_locked COMMAND remuda_tests --no-skip "--test-case=locked:*")
+set_tests_properties(client_locked PROPERTIES
+  PASS_REGULAR_EXPRESSION "test cases: +1 \\| +1 passed")
 
 find_package(Git REQUIRED)
 add_test(NAME no_game_files

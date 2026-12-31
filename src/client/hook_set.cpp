@@ -9,13 +9,12 @@ namespace {
 
 // Creates a hook without switching it on. If an earlier set hooked the same function, its
 // leftover entry is replaced.
-bool Create(const HookRequest& request) {
-  MH_STATUS status = MH_CreateHook(request.target, request.detour, request.original);
-  if (status == MH_ERROR_ALREADY_CREATED) {
-    if (MH_RemoveHook(request.target) != MH_OK) return false;
-    status = MH_CreateHook(request.target, request.detour, request.original);
-  }
-  return status == MH_OK;
+MH_STATUS Create(const HookRequest& request) {
+  const MH_STATUS status = MH_CreateHook(request.target, request.detour, request.original);
+  if (status != MH_ERROR_ALREADY_CREATED) return status;
+  const MH_STATUS removed = MH_RemoveHook(request.target);
+  if (removed != MH_OK) return removed;
+  return MH_CreateHook(request.target, request.detour, request.original);
 }
 
 bool HasTwice(std::span<const HookRequest> requests) {
@@ -38,30 +37,38 @@ HookSet::Patch HookSet::ReadPatch(const void* target) {
 }
 
 bool HookSet::Install(std::span<const HookRequest> requests) {
-  if (!hooks_.empty() || requests.empty() || HasTwice(requests)) return false;
-
-  const MH_STATUS started = MH_Initialize();
-  if (started != MH_OK && started != MH_ERROR_ALREADY_INITIALIZED) return false;
-
-  size_t created = 0;
-  while (created < requests.size() && Create(requests[created])) ++created;
-
-  bool ok = created == requests.size();
-  for (const HookRequest& request : requests) {
-    if (ok) ok = MH_QueueEnableHook(request.target) == MH_OK;
-  }
-  if (ok) ok = MH_ApplyQueued() == MH_OK;
-
-  if (!ok) {
-    // MH_RemoveHook also switches a hook off if it was already on.
-    for (size_t i = 0; i < created; ++i) MH_RemoveHook(requests[i].target);
+  if (!hooks_.empty() || requests.empty() || HasTwice(requests)) {
+    error_ = "BAD_REQUEST";
     return false;
   }
 
+  MH_STATUS status = MH_Initialize();
+  if (status == MH_ERROR_ALREADY_INITIALIZED) status = MH_OK;
   for (const HookRequest& request : requests) {
-    hooks_.push_back({request.target, ReadPatch(request.target)});
+    if (status == MH_OK) status = Create(request);
+    if (status != MH_OK) break;
+    hooks_.push_back({request.target, ReadPatch(request.target), {}});
   }
-  return true;
+  for (const Hook& hook : hooks_) {
+    if (status == MH_OK) status = MH_QueueEnableHook(hook.target);
+  }
+  if (status == MH_OK) status = MH_ApplyQueued();
+  error_ = MH_StatusToString(status);
+
+  constexpr uint8_t kJump = 0xe9;
+  for (Hook& hook : hooks_) {
+    hook.written = ReadPatch(hook.target);
+    // Something may have put the original bytes back already. Those must not pass for a hook.
+    if (status == MH_OK && (hook.written[0] != kJump || hook.written == hook.original)) {
+      status = MH_UNKNOWN;
+      error_ = "CHANGED_AT_ONCE";
+    }
+  }
+  if (status == MH_OK) return true;
+  // MinHook would otherwise try the ones that failed again the next time anything is installed.
+  for (const Hook& hook : hooks_) MH_QueueDisableHook(hook.target);
+  Remove();
+  return false;
 }
 
 bool HookSet::Intact() const {
@@ -71,13 +78,15 @@ bool HookSet::Intact() const {
   return true;
 }
 
-void HookSet::Remove() {
+bool HookSet::Remove() {
   // Only switch the hooks off. Freeing them would pull the original pointers out from under a
   // thread that is still inside a detour.
   for (const Hook& hook : hooks_) {
     if (ReadPatch(hook.target) == hook.written) MH_DisableHook(hook.target);
   }
-  hooks_.clear();
+  // Believe the bytes, not the return values. What is still changed stays on the list.
+  std::erase_if(hooks_, [](const Hook& hook) { return ReadPatch(hook.target) == hook.original; });
+  return hooks_.empty();
 }
 
 }  // namespace remuda

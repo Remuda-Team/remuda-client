@@ -39,21 +39,39 @@ Handle OpenClientEvent(const wchar_t* kind, uint32_t pid, DWORD access) {
   return Handle(OpenEventW(access, FALSE, name.c_str()));
 }
 
-bool HasVisibleWindow(uint32_t pid) {
+bool IsMainWindow(HWND window) {
+  if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER)) return false;
+  // The size it has when it is not minimised.
+  WINDOWPLACEMENT placement{};
+  placement.length = sizeof(placement);
+  if (!GetWindowPlacement(window, &placement)) return false;
+  const RECT& size = placement.rcNormalPosition;
+  return size.right - size.left >= 320 && size.bottom - size.top >= 240;
+}
+
+HWND FindMainWindow(uint32_t pid) {
   struct Search {
     uint32_t pid;
-    bool found;
-  } search{pid, false};
+    HWND found;
+  } search{pid, nullptr};
   EnumWindows(
       [](HWND window, LPARAM parameter) -> BOOL {
         auto& wanted = *reinterpret_cast<Search*>(parameter);
         DWORD owner = 0;
         GetWindowThreadProcessId(window, &owner);
-        if (owner == wanted.pid && IsWindowVisible(window)) wanted.found = true;
-        return !wanted.found;
+        if (owner == wanted.pid && IsMainWindow(window)) wanted.found = window;
+        return wanted.found == nullptr;
       },
       reinterpret_cast<LPARAM>(&search));
   return search.found;
+}
+
+std::wstring Describe(HWND window) {
+  wchar_t title[256] = {};
+  wchar_t type[256] = {};
+  GetWindowTextW(window, title, static_cast<int>(std::size(title)));
+  GetClassNameW(window, type, static_cast<int>(std::size(type)));
+  return std::wstring(title) + L" [" + type + L"]";
 }
 
 // Why a step on the game failed. A program that is closing refuses access too.
@@ -87,14 +105,24 @@ std::optional<std::filesystem::path> ProgramPath(uint32_t pid) {
   return path;
 }
 
-bool WaitForVisibleWindow(uint32_t pid, std::chrono::milliseconds timeout) {
+std::optional<std::wstring> WaitForMainWindow(uint32_t pid, std::chrono::milliseconds timeout,
+                                              std::chrono::milliseconds steady) {
   const auto end = Clock::now() + timeout;
+  HWND current = nullptr;
+  auto since = Clock::now();
   while (IsRunning(pid)) {
-    if (HasVisibleWindow(pid)) return true;
-    if (Clock::now() >= end) return false;
+    DWORD owner = 0;
+    const bool same = current && GetWindowThreadProcessId(current, &owner) && owner == pid &&
+                      IsMainWindow(current);
+    if (!same) {
+      current = FindMainWindow(pid);
+      since = Clock::now();
+    }
+    if (current && Clock::now() - since >= steady) return Describe(current);
+    if (Clock::now() >= end) return std::nullopt;
     std::this_thread::sleep_for(kPoll);
   }
-  return false;
+  return std::nullopt;
 }
 
 std::vector<std::wstring> OtherMods(const std::filesystem::path& gameFolder) {
@@ -158,7 +186,7 @@ LoadResult LoadClient(uint32_t pid, const std::filesystem::path& dll) {
   const DWORD waited = WaitForMultipleObjects(2, either, FALSE, kLoadTimeoutMs);
   if (HasEnded(process.get())) return LoadResult::ProcessEnded;
   // The thread may still be reading the path, so leave the memory alone.
-  if (waited != WAIT_OBJECT_0) return LoadResult::Failed;
+  if (waited != WAIT_OBJECT_0) return LoadResult::TimedOut;
   release();
 
   DWORD module = 0;
@@ -178,11 +206,13 @@ ClientAnswer WaitForClient(uint32_t pid, const std::filesystem::path& dll,
   }
 
   std::ifstream log(dll.parent_path() / L"logs" / (L"client-" + std::to_wstring(pid) + L".log"));
+  if (!log) return ClientAnswer::NoLog;
   ClientAnswer answer = ClientAnswer::Failed;
   for (std::string line; std::getline(log, line);) {
     if (line.starts_with("start ")) answer = ClientAnswer::Started;
     if (line.starts_with("refused sites=")) answer = ClientAnswer::WrongVersion;
     if (line.starts_with("stop ")) answer = ClientAnswer::Failed;
+    if (line.starts_with("HOOK_CHANGED")) return ClientAnswer::HooksChanged;
   }
   return answer;
 }

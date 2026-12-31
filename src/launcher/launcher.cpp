@@ -45,6 +45,22 @@ ExitCode Finish(const LaunchOptions& options, ExitCode code) {
       options.print("Windows refused access to the game. Remuda did not load.");
       break;
     case kFailed: options.print("Remuda could not load. See the log."); break;
+    case kClosedWhileLoading:
+      options.print(
+          "The game closed while Remuda was loading. This may be a reaction to Remuda. Do not try "
+          "again before looking at the log.");
+      break;
+    case kHooksChanged:
+      options.print(
+          "Something in the game changed Remuda's hooks, so Remuda stopped. Close the game and "
+          "look at the log.");
+      break;
+    case kUnclear:
+      options.print("It is not clear whether Remuda loaded. Close the game and look at the log.");
+      break;
+    case kNoLog:
+      options.print("Remuda could not write its log, and it does not run without one.");
+      break;
     case kGameDidNotStart: options.print("The game did not start."); break;
   }
   return code;
@@ -53,19 +69,24 @@ ExitCode Finish(const LaunchOptions& options, ExitCode code) {
 // Loads the client into a game that has passed every check. Never tries a second time: if the
 // game closes in response, that is something to look into, not to repeat.
 ExitCode Load(const LaunchOptions& options, uint32_t pid) {
-  switch (LoadClient(pid, options.clientDll)) {
+  const LoadResult result = LoadClient(pid, options.clientDll);
+  switch (result) {
     case LoadResult::Loaded:
     case LoadResult::AlreadyLoaded: break;
     case LoadResult::AccessDenied: return kAccessDenied;
-    case LoadResult::ProcessEnded: return kGameClosed;
+    case LoadResult::ProcessEnded: return kClosedWhileLoading;
+    case LoadResult::TimedOut: return kUnclear;
     case LoadResult::Failed: return kFailed;
   }
   switch (WaitForClient(pid, options.clientDll, kAnswerTimeout)) {
     case ClientAnswer::Started: return kLoaded;
     case ClientAnswer::WrongVersion: return kWrongVersion;
-    case ClientAnswer::ProcessEnded: return kGameClosed;
-    case ClientAnswer::Failed:
-    case ClientAnswer::NoAnswer: break;
+    case ClientAnswer::HooksChanged: return kHooksChanged;
+    case ClientAnswer::ProcessEnded: return kClosedWhileLoading;
+    case ClientAnswer::NoAnswer: return kUnclear;
+    // A client that was loaded before from another folder keeps its log there.
+    case ClientAnswer::NoLog: return result == LoadResult::AlreadyLoaded ? kUnclear : kNoLog;
+    case ClientAnswer::Failed: break;
   }
   return kFailed;
 }
@@ -101,7 +122,10 @@ ExitCode Run(const LaunchOptions& options) {
                       ". Move them out and start again.");
         return kOtherMods;
       }
-      if (WaitForVisibleWindow(pid, kWindowTimeout)) return Load(options, pid);
+      if (const auto window = WaitForMainWindow(pid, kWindowTimeout, options.windowSteady)) {
+        options.print("The game's window is open: " + Utf8(*window));
+        return Load(options, pid);
+      }
       if (StillRunning(options, pid)) return kFailed;
     } else if (StillRunning(options, pid)) {
       return kAccessDenied;
