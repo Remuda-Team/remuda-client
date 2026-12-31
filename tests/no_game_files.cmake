@@ -1,0 +1,17 @@
+# Fails if a game file or built program is tracked by git.
+execute_process(COMMAND "${GIT}" -C "${REPO}" ls-files
+  OUTPUT_VARIABLE files RESULT_VARIABLE result OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(NOT result EQUAL 0)
+  message(FATAL_ERROR "git ls-files failed")
+endif()
+string(REPLACE "\n" ";" files "${files}")
+set(bad "")
+foreach(file IN LISTS files)
+  string(TOLOWER "${file}" lower)
+  if(lower MATCHES "\\.(rpf|exe|dll|asi|sco|wsc|csc|xsc|wtd|wvd|wft)\"?$")
+    list(APPEND bad "${file}")
+  endif()
+endforeach()
+if(bad)
+  message(FATAL_ERROR "These files must not be in the repository: ${bad}")
+endif()
