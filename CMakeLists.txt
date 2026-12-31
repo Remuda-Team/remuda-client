@@ -76,3 +76,5 @@ set_tests_properties(check_sites_rejects_a_text_file PROPERTIES
 add_test(NAME launcher_explains_unknown_options COMMAND remuda-launch --unknown)
 set_tests_properties(launcher_explains_unknown_options PROPERTIES
   PASS_REGULAR_EXPRESSION "usage: remuda-launch")
+add_test(NAME snapshot
+  COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_SOURCE_DIR}/tests/snapshot_test.ps1)
