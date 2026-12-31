@@ -6,6 +6,7 @@
 #include <fstream>
 #include <thread>
 
+#include "client/fault_log.h"
 #include "client/game_address.h"
 #include "local_server.h"
 #include "net/relay_client.h"
@@ -25,6 +26,9 @@ constexpr std::array<uint8_t, 16> kFourth = {0x44, 0x89, 0xc8, 0x90, 0x90, 0xc3,
 // Returns the last of ten arguments.
 constexpr std::array<uint8_t, 16> kLast = {0x48, 0x8b, 0x44, 0x24, 0x50, 0xc3, 0x90, 0x90,
                                            0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+// Marks its first argument the way the game marks that its multiplayer system runs.
+constexpr std::array<uint8_t, 16> kMark = {0xc6, 0x81, 0x34, 0x16, 0x00, 0x00, 0x01, 0xc3,
+                                           0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
 constexpr HookSite kFakeSites[] = {
     {"pre_update", 0x1000, kPlusSeven},
     {"send_packet", 0x1100, kFourth},
@@ -33,6 +37,7 @@ constexpr HookSite kFakeSites[] = {
     {"do_cmd", 0x1400, kPlusSeven},
     {"session_host", 0x1500, kLast},
     {"host_session", 0x1600, kFourth},  // answers 16, which is yes
+    {"start_multiplayer", 0x1700, kMark},
 };
 
 // A port on which nothing answers.
@@ -41,7 +46,7 @@ constexpr uint16_t kNoServer = 1;
 // The size and offsets of the real game, with only the pages a test needs.
 class FakeGame {
  public:
-  static constexpr size_t kSize = 0x2c46000;
+  static constexpr size_t kSize = 0x2c83000;
   FakeGame() {
     base_ = static_cast<uint8_t*>(VirtualAlloc(nullptr, kSize, MEM_RESERVE, PAGE_NOACCESS));
     REQUIRE(base_);
@@ -136,10 +141,13 @@ TEST_CASE("log lines have the format the launcher and the test notes rely on") {
   CHECK(FormatTick({.seconds = 10, .preUpdate = 600, .intact = true}) ==
         "tick t=10 pre_update=600 send_packet=0 unpack=0 receive=0 player=0 relayed_out=0 "
         "relayed_in=0 intact=1");
-  CHECK(FormatProbe({.manager = 1, .netState = 0, .allocator = 1, .players = 1, .playerIndex = 0}) ==
-        "probe manager=1 net_state=0 allocator=1 players=1 player_index=0");
+  CHECK(FormatProbe({.manager = 1, .netState = 0, .allocator = 1, .players = 1, .playerIndex = 0,
+                     .multiplayer = 0, .objects = 1}) ==
+        "probe manager=1 net_state=0 allocator=1 players=1 player_index=0 multiplayer=0 "
+        "objects=1");
   CHECK(FormatProbe({}) ==
-        "probe manager=-1 net_state=-1 allocator=-1 players=-1 player_index=-1");
+        "probe manager=-1 net_state=-1 allocator=-1 players=-1 player_index=-1 multiplayer=-1 "
+        "objects=-1");
 }
 
 TEST_CASE("calls are counted and passed through unchanged") {
@@ -176,6 +184,7 @@ struct HostableGame : FakeGame {
   alignas(8) uint8_t manager[0xd00] = {};
   alignas(8) uint8_t holder[0x2940] = {};
   alignas(8) uint8_t player[0x7a0] = {};
+  alignas(8) uint8_t multiplayer[0x1700] = {};
   std::vector<uint8_t> sessions = std::vector<uint8_t>(0x3350 * 2);
   uint8_t* session = sessions.data() + 0x1a0;
   uint8_t* inner = session + 0xca0;
@@ -189,6 +198,9 @@ struct HostableGame : FakeGame {
     Put(0x2c45620, static_cast<void*>(manager));
     Put(0x2c455d8, uint64_t{1});
     Put(0x2c456e8, static_cast<void*>(holder));
+    Put(0x2c456b8, static_cast<void*>(multiplayer));
+    Commit(0x2c82000);
+    Put(0x2c82688, uint64_t{1});
     PutAt(manager + 0x4c, 1);
     PutAt(manager + 0xcf0, static_cast<void*>(player));
     PutAt(manager + 0xcf8, static_cast<void*>(sessions.data()));
@@ -215,7 +227,16 @@ struct Request {
   int State() const { return bytes[0x28]; }
 };
 
+// The first request starts the game's multiplayer system, the second one hosts.
 void AskAndWait(RunningClient& client, const HostableGame& game) {
+  client.AskToHost();
+  REQUIRE(Eventually([&] {
+    game.PreUpdate(1);
+    return client.HasLogged("multiplayer started=1");
+  }));
+  // Written before the call, so the log shows it even if the game never comes back from it.
+  CHECK(client.HasLogged("multiplayer starting"));
+  CHECK_FALSE(client.HasLogged("host "));
   client.AskToHost();
   REQUIRE(Eventually([&] {
     game.PreUpdate(1);
@@ -357,6 +378,17 @@ TEST_CASE("stopping takes the hooks out and leaves the game working") {
   CHECK(game.PreUpdate(1) == 8);
 }
 
+TEST_CASE("the log says when the game ends by itself, but only while Remuda runs") {
+  FakeGame game;
+  LogGameExit();  // nobody is running: nothing happens
+  RunningClient client(game, kFakeSites);
+  LogGameExit();
+  CHECK(client.HasLogged("game exit"));
+  client.Stop();
+  LogGameExit();
+  CHECK(CountStarting(client.Lines(), "game exit") == 1);
+}
+
 TEST_CASE("one different byte means nothing is hooked") {
   FakeGame game;
   *game.At(0x1200 + 15) = 0xcc;
@@ -427,19 +459,28 @@ TEST_CASE("the probe reads the game's network state") {
   std::memcpy(manager + 0x4c, &netState, 4);
   std::memcpy(indexHolder + 0x2938, &playerIndex, 4);
 
+  game.Commit(0x2c82000);
+  uint8_t multiplayer[0x1700] = {};
+
   // Nothing set up yet: the pointers are readable but null.
   CHECK(FormatProbe(ReadProbe(game.Image())) ==
-        "probe manager=0 net_state=-1 allocator=0 players=-1 player_index=-1");
+        "probe manager=0 net_state=-1 allocator=0 players=-1 player_index=-1 "
+        "multiplayer=-1 objects=0");
 
   game.Put(0x2c45620, static_cast<void*>(manager));
   game.Put(0x2c456e8, static_cast<void*>(indexHolder));
+  game.Put(0x2c456b8, static_cast<void*>(multiplayer));
   CHECK(FormatProbe(ReadProbe(game.Image())) ==
-        "probe manager=1 net_state=2 allocator=0 players=0 player_index=3");
+        "probe manager=1 net_state=2 allocator=0 players=0 player_index=3 "
+        "multiplayer=0 objects=0");
 
   game.Put(0x2c455d8, somewhere);
   std::memcpy(manager + 0xcf0, &somewhere, 8);
+  multiplayer[0x1634] = 1;
+  game.Put(0x2c82688, somewhere);
   CHECK(FormatProbe(ReadProbe(game.Image())) ==
-        "probe manager=1 net_state=2 allocator=1 players=1 player_index=3");
+        "probe manager=1 net_state=2 allocator=1 players=1 player_index=3 "
+        "multiplayer=1 objects=1");
 }
 
 TEST_CASE("the probe survives memory that cannot be read") {
@@ -468,6 +509,6 @@ TEST_CASE("the client refuses a program that is not the game, which keeps runnin
   };
   REQUIRE(Eventually([&] { return !lines().empty(); }));
   std::this_thread::sleep_for(200ms);
-  CHECK(lines() == std::vector<std::string>{"refused sites=pre_update,send_packet,unpack,receive,do_cmd,session_host,host_session"});
+  CHECK(lines() == std::vector<std::string>{"refused sites=pre_update,send_packet,unpack,receive,do_cmd,session_host,host_session,start_multiplayer"});
   CHECK(game.Running());
 }

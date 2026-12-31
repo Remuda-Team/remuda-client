@@ -4,6 +4,7 @@
 #include <atomic>
 #include <format>
 
+#include "client/fault_log.h"
 #include "client/game_memory.h"
 #include "client/hook_set.h"
 #include "client/host_trigger.h"
@@ -151,9 +152,10 @@ std::string FormatTick(const Tick& tick) {
 }
 
 std::string FormatProbe(const Probe& probe) {
-  return std::format("probe manager={} net_state={} allocator={} players={} player_index={}",
+  return std::format("probe manager={} net_state={} allocator={} players={} player_index={} "
+                     "multiplayer={} objects={}",
                      probe.manager, probe.netState, probe.allocator, probe.players,
-                     probe.playerIndex);
+                     probe.playerIndex, probe.multiplayer, probe.objects);
 }
 
 Probe ReadProbe(std::span<const uint8_t> image) {
@@ -173,6 +175,13 @@ Probe ReadProbe(std::span<const uint8_t> image) {
       SafeRead(holder + kHolderPlayerIndex, index)) {
     probe.playerIndex = index;
   }
+  uint64_t multiplayer = 0;
+  uint8_t started = 0;
+  if (ReadImagePointer(image, kMultiplayerPointer, multiplayer) && multiplayer != 0 &&
+      SafeRead(multiplayer + kMultiplayerStarted, started)) {
+    probe.multiplayer = started != 0;
+  }
+  if (ReadImagePointer(image, kMultiplayerObjects, value)) probe.objects = value != 0;
   return probe;
 }
 
@@ -185,11 +194,13 @@ void RunClient(const ClientConfig& config) {
       .packets = PacketBridge(relay),
       .session = SessionBridge(relay, say),
       .host = HostTrigger(config.image, FunctionAt<HostTrigger::HostSessionFn>(config, kHostSession),
-                          running.session, relay),
+                          FunctionAt<HostTrigger::StartMultiplayerFn>(config, kStartMultiplayer),
+                          running.session, relay, say),
       .log = log};
   HookSet hooks;
   const bool started = Start(config, hooks, log);
   if (started) {
+    WatchFaults(log, config.image);
     bridges = &running;
     relay.Start(config.relayPort);
   }
@@ -211,6 +222,7 @@ void RunClient(const ClientConfig& config) {
     const bool removed = hooks.Remove();
     bridges = nullptr;
     relay.Stop();
+    StopWatchingFaults();
     return removed;
   };
   // Something in the game undid a hook. Say so, take out the rest, and never put them back.

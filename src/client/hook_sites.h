@@ -16,7 +16,7 @@ struct HookSite {
 };
 
 // Where each site is in the list, here and in the tests.
-enum SiteIndex : size_t { kPreUpdate, kSendPacket, kUnpack, kReceive, kDoCmd, kSessionHost, kHostSession, kSiteCount };
+enum SiteIndex : size_t { kPreUpdate, kSendPacket, kUnpack, kReceive, kDoCmd, kSessionHost, kHostSession, kStartMultiplayer, kSiteCount };
 
 // The sites for the supported build, in the order of SiteIndex.
 std::span<const HookSite> Sites();

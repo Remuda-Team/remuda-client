@@ -3,6 +3,7 @@
 #include <string>
 
 #include "client/client.h"
+#include "client/fault_log.h"
 
 namespace {
 
@@ -52,6 +53,8 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
     if (HANDLE thread = CreateThread(nullptr, 0, ClientThread, module, 0, nullptr)) {
       CloseHandle(thread);
     }
+  } else if (reason == DLL_PROCESS_DETACH) {
+    remuda::LogGameExit();
   }
   return TRUE;
 }

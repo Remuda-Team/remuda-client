@@ -24,7 +24,8 @@ This only works on one PC for now: the server accepts connections from the same 
 
 1. Start `build\release\bin\remuda-server.exe`.
 2. Start the game with `build\release\bin\remuda-launch.exe` and load a save.
-3. Run `build\release\bin\remuda-launch.exe --host`.
+3. Run `build\release\bin\remuda-launch.exe --host`. This starts the game's own multiplayer system, which single player leaves off.
+4. Run the same command again. Now the game hosts a session.
 
 The client writes what happens to `build\release\bin\logs`. `remuda-launch.exe --stop` takes Remuda out of the running game.
 

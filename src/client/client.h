@@ -33,6 +33,8 @@ struct Probe {
   int allocator = -1;
   int players = -1;
   int playerIndex = -1;
+  int multiplayer = -1;  // whether the game's multiplayer system has been started
+  int objects = -1;      // whether the objects it creates exist
 };
 std::string FormatProbe(const Probe& probe);
 

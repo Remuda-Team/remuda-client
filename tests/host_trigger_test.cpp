@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 
 #include "local_server.h"
 #include "support.h"
@@ -14,7 +15,7 @@ using namespace std::chrono_literals;
 namespace {
 
 int player;
-const GameView kReady{true, true, true, &player, true};
+const GameView kReady{true, true, true, &player, true, &player, true, true};
 
 struct HostCall {
   void* player;
@@ -35,17 +36,25 @@ uint64_t GameHostSession(void* who, const int8_t* slot, const void* attributes, 
                        totalSlots, privateSlots, lan, flag});
   return hostResult;
 }
+// Stands in for the game's own start of its multiplayer system.
+std::vector<void*> startCalls;
+std::function<void()> onStart;
+void GameStartMultiplayer(void* manager) {
+  startCalls.push_back(manager);
+  if (onStart) onStart();
+}
 uint64_t GameSessionHost(void*, void*, int mode, int, int, void*, uint32_t, void*, uint32_t, void*) {
   return mode == 0 ? 1 : 0;
 }
 
 // The parts of the game's memory that hosting looks at.
 struct GameMemory {
-  std::vector<uint8_t> image = std::vector<uint8_t>(0x2c46000);
+  std::vector<uint8_t> image = std::vector<uint8_t>(0x2c83000);
   std::vector<uint8_t> manager = std::vector<uint8_t>(0xd00);
   std::vector<uint8_t> holder = std::vector<uint8_t>(0x2940);
   std::vector<uint8_t> players = std::vector<uint8_t>(0x7a0 * 2);
   std::vector<uint8_t> sessions = std::vector<uint8_t>(0x3350 * 2);
+  std::vector<uint8_t> multiplayer = std::vector<uint8_t>(0x1700);
 
   GameMemory() {
     Put(image, 0x2c45620, manager.data());
@@ -55,10 +64,16 @@ struct GameMemory {
     Put(manager, 0xcf0, players.data());
     Put(manager, 0xcf8, sessions.data());
     Put(holder, 0x2938, 1);  // the second player in the list is in use
+    Put(image, 0x2c456b8, multiplayer.data());
+    SetMultiplayer(true, true);
   }
   template <typename T>
   static void Put(std::vector<uint8_t>& block, size_t at, T value) {
     std::memcpy(block.data() + at, &value, sizeof(value));
+  }
+  void SetMultiplayer(bool started, bool objects) {
+    Put(multiplayer, 0x1634, uint8_t{started});
+    Put(image, 0x2c82688, uint64_t{objects});
   }
   void* Player() { return players.data() + 0x7a0; }
 };
@@ -68,9 +83,11 @@ struct Fixture {
   RelayClient relay{{20ms, 50ms, 60s}};
   SessionBridge bridge{relay};
   GameMemory game;
-  HostTrigger trigger{game.image, GameHostSession, bridge, relay};
+  HostTrigger trigger{game.image, GameHostSession, GameStartMultiplayer, bridge, relay};
   Fixture() {
     hostCalls.clear();
+    startCalls.clear();
+    onStart = nullptr;
     hostResult = 0x101;
     relay.Start(server.Port());
     REQUIRE(Eventually([&] { return relay.Connected(); }));
@@ -94,7 +111,13 @@ TEST_CASE("each missing thing blocks hosting by its own name") {
   CHECK(without([](GameView& v) { v.allocator = false; }) == HostBlock::NoAllocator);
   CHECK(without([](GameView& v) { v.player = nullptr; }) == HostBlock::NoPlayer);
   CHECK(without([](GameView& v) { v.sessionFree = false; }) == HostBlock::SessionBusy);
+  CHECK(without([](GameView& v) { v.multiplayerStarted = false; }) == HostBlock::NoMultiplayer);
+  CHECK(without([](GameView& v) { v.multiplayerObjects = false; }) == HostBlock::NoMultiplayer);
   CHECK(CheckReady(kReady, false) == HostBlock::NoRelay);
+  // Multiplayer is only started when nothing else is in the way.
+  GameView notStarted = kReady;
+  notStarted.multiplayerStarted = false;
+  CHECK(CheckReady(notStarted, false) == HostBlock::NoRelay);
 }
 
 TEST_CASE("the game's memory is read correctly") {
@@ -127,6 +150,61 @@ TEST_CASE("the game's memory is read correctly") {
   GameMemory::Put(game.image, 0x2c45620, uint64_t{0});
   check(false, false, false, nullptr, false);
   CHECK_FALSE(ReadGameView({}).manager);
+}
+
+TEST_CASE("the state of the game's multiplayer system is read correctly") {
+  GameMemory game;
+  const auto check = [&](void* manager, bool started, bool objects) {
+    const GameView view = ReadGameView(game.image);
+    CHECK(view.multiplayerManager == manager);
+    CHECK(view.multiplayerStarted == started);
+    CHECK(view.multiplayerObjects == objects);
+  };
+  check(game.multiplayer.data(), true, true);
+  game.SetMultiplayer(true, false);
+  check(game.multiplayer.data(), true, false);
+  game.SetMultiplayer(false, true);
+  check(game.multiplayer.data(), false, true);
+  GameMemory::Put(game.image, 0x2c456b8, uint64_t{0});
+  check(nullptr, false, true);
+}
+
+TEST_CASE("the first request starts multiplayer and the next one hosts") {
+  Fixture f;
+  f.game.SetMultiplayer(false, false);
+  onStart = [&] { f.game.SetMultiplayer(true, true); };
+  f.trigger.Request();
+  CHECK(f.trigger.OnFrame() == "multiplayer started=1");
+  CHECK(startCalls == std::vector<void*>{f.game.multiplayer.data()});
+  CHECK(hostCalls.empty());
+  CHECK_FALSE(f.trigger.Asked());
+  CHECK_FALSE(f.trigger.OnFrame().has_value());
+  CHECK_FALSE(f.SessionHost());  // the bridge is not armed yet
+
+  f.trigger.Request();
+  CHECK(f.trigger.OnFrame() == "host asked result=1");
+  CHECK(startCalls.size() == 1);
+  CHECK(hostCalls.size() == 1);
+}
+
+TEST_CASE("without the objects multiplayer creates, the game is never asked to host") {
+  Fixture f;
+  f.game.SetMultiplayer(false, false);
+  f.trigger.Request();
+  CHECK(f.trigger.OnFrame() == "multiplayer started=0");  // it did nothing
+  onStart = [&] { f.game.SetMultiplayer(true, false); };
+  f.trigger.Request();
+  CHECK(f.trigger.OnFrame() == "multiplayer started=0");
+  // The game says it runs, so it is not started again.
+  f.trigger.Request();
+  CHECK(f.trigger.OnFrame() == "host blocked=no_multiplayer");
+  CHECK(startCalls.size() == 2);
+
+  GameMemory::Put(f.game.image, 0x2c456b8, uint64_t{0});
+  f.trigger.Request();
+  CHECK(f.trigger.OnFrame() == "host blocked=no_multiplayer");
+  CHECK(startCalls.size() == 2);
+  CHECK(hostCalls.empty());
 }
 
 TEST_CASE("a request calls the game once, with the arguments for a session of 16") {

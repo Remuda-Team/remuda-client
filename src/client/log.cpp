@@ -16,11 +16,21 @@ Log::~Log() {
 }
 
 void Log::Line(std::string_view text) {
-  if (!IsOpen()) return;
+  if (IsOpen()) WriteLine(file_, text);
+}
+
+void WriteLine(HANDLE file, std::string_view text) {
+  DWORD written = 0;
+  char shortLine[256];
+  if (text.size() < sizeof(shortLine)) {
+    text.copy(shortLine, text.size());
+    shortLine[text.size()] = '\n';
+    WriteFile(file, shortLine, static_cast<DWORD>(text.size() + 1), &written, nullptr);
+    return;
+  }
   std::string line(text);
   line += '\n';
-  DWORD written = 0;
-  WriteFile(file_, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
+  WriteFile(file, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
 }
 
 }  // namespace remuda

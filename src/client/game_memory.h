@@ -12,6 +12,10 @@ constexpr uint32_t kManagerPointer = 0x2c45620;
 constexpr uint32_t kAllocatorPointer = 0x2c455d8;
 constexpr uint32_t kIndexHolderPointer = 0x2c456e8;
 constexpr uint32_t kHolderPlayerIndex = 0x2938;
+constexpr uint32_t kMultiplayerPointer = 0x2c456b8;
+constexpr uint32_t kMultiplayerObjects = 0x2c82688;
+// In the object that runs the game's own multiplayer system. A byte.
+constexpr uint32_t kMultiplayerStarted = 0x1634;
 // In the manager.
 constexpr uint32_t kManagerNetState = 0x4c;
 constexpr uint32_t kManagerPlayers = 0xcf0;

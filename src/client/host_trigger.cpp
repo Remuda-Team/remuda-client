@@ -25,6 +25,7 @@ const char* Name(HostBlock block) {
     case HostBlock::NoPlayer: return "no_player";
     case HostBlock::SessionBusy: return "session_busy";
     case HostBlock::NoRelay: return "no_relay";
+    case HostBlock::NoMultiplayer: return "no_multiplayer";
   }
   return "unknown";
 }
@@ -60,6 +61,18 @@ bool HasFreeSession(uint64_t manager) {
   return false;
 }
 
+// Fills in the parts about the game's multiplayer system.
+void ReadMultiplayer(std::span<const uint8_t> image, GameView& view) {
+  uint64_t multiplayer = 0;
+  uint64_t objects = 0;
+  uint8_t started = 0;
+  if (ReadImagePointer(image, kMultiplayerPointer, multiplayer) && multiplayer != 0) {
+    view.multiplayerManager = reinterpret_cast<void*>(multiplayer);
+    view.multiplayerStarted = SafeRead(multiplayer + kMultiplayerStarted, started) && started != 0;
+  }
+  view.multiplayerObjects = ReadImagePointer(image, kMultiplayerObjects, objects) && objects != 0;
+}
+
 }  // namespace
 
 GameView ReadGameView(std::span<const uint8_t> image) {
@@ -73,6 +86,7 @@ GameView ReadGameView(std::span<const uint8_t> image) {
   view.allocator = ReadImagePointer(image, kAllocatorPointer, allocator) && allocator != 0;
   view.player = FirstLocalPlayer(image, manager);
   view.sessionFree = HasFreeSession(manager);
+  ReadMultiplayer(image, view);
   return view;
 }
 
@@ -83,6 +97,7 @@ HostBlock CheckReady(const GameView& game, bool relayConnected) {
   if (!game.player) return HostBlock::NoPlayer;
   if (!game.sessionFree) return HostBlock::SessionBusy;
   if (!relayConnected) return HostBlock::NoRelay;
+  if (!game.multiplayerStarted || !game.multiplayerObjects) return HostBlock::NoMultiplayer;
   return HostBlock::None;
 }
 
@@ -94,6 +109,12 @@ std::optional<std::string> HostTrigger::OnFrame() {
     game.sessionFree = false;
   }
   const HostBlock block = CheckReady(game, relay_.Connected());
+  if (block == HostBlock::NoMultiplayer && game.multiplayerManager && !game.multiplayerStarted) {
+    if (log_) log_("multiplayer starting");
+    startMultiplayer_(game.multiplayerManager);
+    const bool ready = CheckReady(ReadGameView(image_), true) == HostBlock::None;
+    return std::format("multiplayer started={}", ready ? 1 : 0);
+  }
   if (block != HostBlock::None) return std::format("host blocked={}", Name(block));
 
   const int8_t slot = 0;

@@ -1,0 +1,33 @@
+#pragma once
+
+#include <windows.h>
+
+#include <cstdint>
+#include <span>
+#include <string_view>
+
+#include "client/log.h"
+
+namespace remuda {
+
+// Notes in the log how the game ended, for finding faults. It only looks: every exception goes on
+// to the game's own handlers, unchanged.
+
+// Text on the stack, because memory may not be usable during a crash.
+struct FaultText {
+  char buffer[160] = {};
+  size_t size = 0;
+  std::string_view Text() const { return {buffer, size}; }
+};
+// The kind of the exception and its place. `image` is the game's program in memory.
+FaultText FormatFault(const EXCEPTION_RECORD& record, std::span<const uint8_t> image);
+
+// Logs the first few exceptions that usually mean a crash. `log` must stay open until
+// StopWatchingFaults.
+void WatchFaults(const Log& log, std::span<const uint8_t> image);
+void StopWatchingFaults();
+
+// To be called when the game's process ends in an orderly way. Does nothing if nobody is watching.
+void LogGameExit();
+
+}  // namespace remuda
