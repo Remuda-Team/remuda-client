@@ -19,7 +19,7 @@ struct HookSite {
 enum SiteIndex : std::size_t { kPreUpdate, kSendPacket, kUnpack, kWriteSave, kCloudSave,
   // For the direct start. Remuda calls most of them and hooks the script and save requests.
   kMapGraphics, kResetGame, kStartScript, kSaveGame, kHardSave, kSoftSave, kGetPlayer, kTeleport, kReleasePlace,
-  kCutsceneMode, kFadeIn, kSiteCount };
+  kCutsceneMode, kFadeIn, kShowMessage, kSiteCount };
 
 // The sites for game build 1.0.42, in the order of SiteIndex.
 std::span<const HookSite> Sites();

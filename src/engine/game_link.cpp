@@ -31,6 +31,7 @@ GameLink::Report g_report;
 HookSet* g_hooks = nullptr;
 WorldStart g_start;
 StartScript g_start_script = nullptr;
+Native g_show_message = nullptr;
 std::uint32_t g_region_id = 0;
 bool g_mission_asked = false;
 bool g_town_started = false;
@@ -79,6 +80,12 @@ std::uint32_t* OnStartScript(std::uint32_t* id, const char* name, const void* ar
 void OnSaveRequest(NativeContext* context) {
   if (context->result) *context->result = 0;
 }
+// Remuda has no story journal, so "... Menu Entry Added" must not show. Argument 1 is the key of the text.
+void OnShowMessage(NativeContext* context) {
+  const auto* key = reinterpret_cast<const char*>(context->arguments[1]);
+  if (key && _stricmp(key, "out_journal_add") == 0) return;
+  g_show_message(context);
+}
 // These two script functions give no answer.
 void OnQuietSaveRequest(NativeContext*) {}
 
@@ -117,7 +124,8 @@ bool GameLink::Install(std::uint8_t* image, std::span<const HookSite> sites, con
       HookRequest{At(kStartScript), reinterpret_cast<void*>(&OnStartScript), reinterpret_cast<void**>(&g_start_script)},
       HookRequest{At(kSaveGame), reinterpret_cast<void*>(&OnSaveRequest), &unused[0]},
       HookRequest{At(kHardSave), reinterpret_cast<void*>(&OnQuietSaveRequest), &unused[1]},
-      HookRequest{At(kSoftSave), reinterpret_cast<void*>(&OnQuietSaveRequest), &unused[2]}};
+      HookRequest{At(kSoftSave), reinterpret_cast<void*>(&OnQuietSaveRequest), &unused[2]},
+      HookRequest{At(kShowMessage), reinterpret_cast<void*>(&OnShowMessage), reinterpret_cast<void**>(&g_show_message)}};
   auto* hooks = new HookSet;
   if (!hooks->Install(requests)) {
     delete hooks;

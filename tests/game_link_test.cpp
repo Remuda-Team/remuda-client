@@ -117,6 +117,17 @@ TEST_CASE("the town does not start before the new world begins") {
   CHECK(game.code.Calls(kStartScript) == 0);
 }
 
+TEST_CASE("messages about the story journal do not show, and other messages do") {
+  FalseGame game;
+  const auto show = [&](const char* key) { CallNative(game.code.At(kShowMessage), 5.0f, static_cast<const void*>(key)); };
+  show("out_Journal_Add");
+  show("OUT_JOURNAL_ADD");
+  CHECK(game.code.Calls(kShowMessage) == 0);
+  show("out_other");
+  show(nullptr);
+  CHECK(game.code.Calls(kShowMessage) == 2);
+}
+
 TEST_CASE("after the link stops, the game starts all scripts") {
   FalseGame game;
   GameLink::Remove();
