@@ -36,22 +36,40 @@ add_library(remuda_game SHARED src/module/dllmain.cpp)
 target_link_libraries(remuda_game PRIVATE remuda_engine)
 remuda_options(remuda_game)
 
+add_library(remuda_launcher STATIC src/launcher/launcher.cpp)
+target_link_libraries(remuda_launcher PUBLIC remuda_engine shell32 user32)
+remuda_options(remuda_launcher)
+
+add_executable(remuda-launch src/launcher/main.cpp)
+target_link_libraries(remuda-launch PRIVATE remuda_launcher)
+add_dependencies(remuda-launch remuda_game)
+remuda_options(remuda-launch)
+
 add_executable(remuda-check-sites src/tools/check_sites.cpp)
 target_link_libraries(remuda-check-sites PRIVATE remuda_engine)
 remuda_options(remuda-check-sites)
 
 enable_testing()
 
+add_executable(dummy_game tests/dummy_game.cpp)
+target_link_libraries(dummy_game PRIVATE user32)
+remuda_options(dummy_game)
+add_library(false_module SHARED tests/false_module.cpp)
+target_link_libraries(false_module PRIVATE remuda_engine)
+remuda_options(false_module)
+
 add_executable(remuda-tests
   tests/main.cpp
   tests/build_id_test.cpp
   tests/hook_set_test.cpp
   tests/hook_sites_test.cpp
+  tests/launcher_test.cpp
   tests/module_test.cpp)
-target_link_libraries(remuda-tests PRIVATE remuda_engine doctest::doctest)
+target_link_libraries(remuda-tests PRIVATE remuda_launcher doctest::doctest)
 remuda_options(remuda-tests)
+add_dependencies(remuda-tests dummy_game false_module remuda_game)
 # Each test file is its own test, so that they can run at the same time.
-foreach(suite build_id hook_set hook_sites module)
+foreach(suite build_id hook_set hook_sites launcher module)
   add_test(NAME ${suite} COMMAND remuda-tests "--source-file=*${suite}_test.cpp")
 endforeach()
 

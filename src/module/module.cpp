@@ -88,18 +88,19 @@ std::filesystem::path LogPath(const std::filesystem::path& dll, std::uint32_t pr
 
 ModuleResult RunModule(const ModuleConfig& config) {
   const auto log = std::make_shared<Log>(config.log);
-  const Event ready(ReadyEventName(config.process_id));
+  // Never closed: a later launcher must see that the start is complete.
+  const HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, ReadyEventName(config.process_id).c_str());
   const Event stop(StopEventName(config.process_id));
-  if (!ready.handle || !stop.handle) {
+  if (!ready || !stop.handle) {
     log->Line("refused events");
-    SetEvent(ready.handle);
+    SetEvent(ready);
     return ModuleResult::Refused;
   }
 
   g_pre_update = g_send_packet = g_unpack = 0;
   HookSet counters;
   const bool started = StartHooks(config, log, counters);
-  SetEvent(ready.handle);
+  SetEvent(ready);
   if (!started) return ModuleResult::Refused;
 
   using Clock = std::chrono::steady_clock;

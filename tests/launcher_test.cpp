@@ -1,0 +1,177 @@
+#include "launcher/launcher.h"
+
+#include <doctest/doctest.h>
+#include <windows.h>
+
+#include <fstream>
+#include <sstream>
+#include <thread>
+
+#include "temp_dir.h"
+
+using namespace remuda;
+using namespace std::chrono_literals;
+namespace fs = std::filesystem;
+
+namespace {
+fs::path Bin() {
+  wchar_t path[1024]{};
+  GetModuleFileNameW(nullptr, path, 1024);
+  return fs::path(path).parent_path();
+}
+
+// Copies of the dummy game in a folder with a space and an accent. All copies end with the test.
+struct Game {
+  TempDir dir;
+  fs::path folder = dir.path / L"Jeu de t\u00e9st";
+  std::wstring exe = L"dummy-" + dir.path.filename().wstring() + L".exe";
+  std::vector<HANDLE> processes;
+  LauncherOptions options;
+  std::ostringstream out;
+
+  explicit Game(const wchar_t* dll = L"false_module.dll") {
+    fs::create_directories(folder);
+    fs::copy_file(Bin() / "dummy_game.exe", folder / exe);
+    // A copy for each test, so that the logs do not mix.
+    fs::create_directories(dir.path / "remuda");
+    fs::copy_file(Bin() / dll, dir.path / "remuda" / dll);
+    options.exe_name = exe;
+    options.dll = dir.path / "remuda" / dll;
+    options.is_supported = [](std::string_view) { return true; };
+    options.game_timeout = 5s;
+    options.window_timeout = 5s;
+    options.ready_timeout = 10s;
+  }
+  ~Game() {
+    for (HANDLE process : processes) {
+      TerminateProcess(process, 0);
+      WaitForSingleObject(process, 5000);
+      CloseHandle(process);
+    }
+  }
+  std::uint32_t Run(std::wstring arguments = L"") {
+    std::wstring command = L"\"" + (folder / exe).wstring() + L"\" " + arguments;
+    STARTUPINFOW startup{sizeof startup};
+    PROCESS_INFORMATION info{};
+    REQUIRE(CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &info));
+    CloseHandle(info.hThread);
+    processes.push_back(info.hProcess);
+    return info.dwProcessId;
+  }
+  void WaitForEnd() { REQUIRE(WaitForSingleObject(processes.back(), 5000) == WAIT_OBJECT_0); }
+  bool Running() const { return WaitForSingleObject(processes.back(), 0) == WAIT_TIMEOUT; }
+  ExitCode Start() { return Launch(options, out); }
+  bool Said(const std::string& text) const { return out.str().find(text) != std::string::npos; }
+};
+}  // namespace
+
+TEST_CASE("the launcher starts the game and loads the module") {
+  Game game;
+  int starts = 0;
+  game.options.start_game = [&] {
+    ++starts;
+    game.Run();
+    return true;
+  };
+  CHECK(game.Start() == kLoaded);
+  CHECK(game.Said("Remuda is loaded. The game cannot save until you restart it."));
+  CHECK(game.Start() == kLoaded);  // a second start uses the game that runs
+  CHECK(starts == 1);
+}
+
+TEST_CASE("a second load is found") {
+  Game game;
+  const auto id = game.Run();
+  REQUIRE(WaitForVisibleWindow(id, 5s) == WindowResult::Visible);
+  CHECK(LoadModule(id, game.options.dll) == LoadResult::Loaded);
+  CHECK(LoadModule(id, game.options.dll) == LoadResult::AlreadyLoaded);
+}
+
+TEST_CASE("a game that closes before its window opens is reported") {
+  Game game;
+  game.Run(L"--no-window --exit-after-ms 400");
+  CHECK(game.Start() == kGameClosed);
+  CHECK(game.Said("The game closed before Remuda could load."));
+}
+
+TEST_CASE("a load into a program that ended is reported") {
+  Game game;
+  const auto id = game.Run(L"--exit-after-ms 1");
+  game.WaitForEnd();
+  CHECK(LoadModule(id, game.options.dll) == LoadResult::ProcessEnded);
+}
+
+TEST_CASE("a game without a window gives a time limit") {
+  Game game;
+  game.options.window_timeout = 300ms;
+  game.Run(L"--no-window");
+  CHECK(game.Start() == kGameNotStarted);
+}
+
+TEST_CASE("a game that does not start gives a time limit") {
+  Game game;
+  game.options.game_timeout = 300ms;
+  CHECK(game.Start() == kGameNotStarted);
+  game.options.start_game = [] { return false; };
+  game.options.game_timeout = 60s;
+  CHECK(game.Start() == kGameNotStarted);
+}
+
+TEST_CASE("two copies of the game are refused") {
+  Game game;
+  game.Run();
+  game.Run();
+  CHECK(FindProcesses(game.exe).size() == 2);
+  CHECK(game.Start() == kTwoCopies);
+}
+
+TEST_CASE("other mods are refused and named") {
+  Game game;
+  for (const char* name : {"DINPUT8.dll", "a.ASI", "b.txt"}) std::ofstream(game.folder / name) << "x";
+  CHECK(OtherMods(game.folder).size() == 2);
+  game.Run();
+  CHECK(game.Start() == kOtherMods);
+  CHECK(game.Said("DINPUT8.dll"));
+  CHECK(game.Said("a.ASI"));
+}
+
+TEST_CASE("a wrong build is refused before the load") {
+  Game game;
+  game.options.is_supported = IsSupportedBuild;
+  game.Run();
+  CHECK(game.Start() == kUnsupportedBuild);
+  CHECK_FALSE(fs::exists(game.options.dll.parent_path() / "logs"));
+}
+
+TEST_CASE("the real module refuses a wrong program, and the program continues") {
+  Game game(L"remuda_game.dll");
+  game.Run();
+  CHECK(game.Start() == kUnsupportedBuild);
+  CHECK(game.Running());
+  game.options.ready_timeout = 1s;
+  CHECK(game.Start() == kUnsupportedBuild);  // the second answer comes from the log, with no wait
+}
+
+TEST_CASE("a module that is not there is reported") {
+  Game game;
+  game.Run();
+  game.options.dll = game.dir.path / "nothing.dll";
+  CHECK(game.Start() == kNotLoaded);
+  CHECK(game.Said("Remuda could not load. See the log."));
+}
+
+TEST_CASE("Windows can refuse access") {
+  CHECK(LoadModule(4, Bin() / "false_module.dll") == LoadResult::AccessDenied);  // 4 is always the Windows kernel
+}
+
+TEST_CASE("the stop command stops the module one time") {
+  Game game;
+  CHECK(StopModule(game.options, game.out) == kNothingToStop);
+  game.Run();
+  CHECK(StopModule(game.options, game.out) == kNothingToStop);
+  REQUIRE(game.Start() == kLoaded);
+  CHECK(StopModule(game.options, game.out) == kLoaded);
+  CHECK(game.Said("Remuda stopped. The game cannot save until you restart it."));
+  // Another start cannot load a module that stopped.
+  CHECK(game.Start() == kNotLoaded);
+}
