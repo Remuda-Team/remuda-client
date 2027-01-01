@@ -27,7 +27,8 @@ struct FakeGame {
   std::thread thread;
 
   FakeGame() {
-    static std::uint32_t next_id = 0xF0000000;
+    // Event names are shared by all programs, so two test programs must not use the same number.
+    static std::uint32_t next_id = 0x80000000 | (GetCurrentProcessId() << 6);
     for (int i = 0; i < static_cast<int>(kSiteCount); ++i) {
       sites[i] = {Sites()[i].name, FakeCode::Rva(i), {}};
       std::memcpy(sites[i].expected.data(), code.At(i), 16);
