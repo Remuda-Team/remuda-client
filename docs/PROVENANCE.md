@@ -36,7 +36,7 @@ We want to make the original game modes again without Rockstar's scripts. Three 
 - We choose spawn points and item positions ourselves. We do not copy them.
 - Say in the pull request which role you had.
 
-**This rule covers game modes only.** To write the client, we examine the game program itself. Do not describe all of Remuda as "clean room".
+**This rule covers game modes only.** To write the game module, we examine the game program itself. Do not describe all of Remuda as "clean room".
 
 ## What the tests can find
 

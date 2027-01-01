@@ -84,4 +84,4 @@ Do not say that a feature works before a test shows it. Record a failed test and
 
 ## License
 
-The [GPL-3.0-or-later](LICENSE) applies to this repository. When you send a contribution, you agree to license it under those terms. You also confirm that you have the right to do so.
+When you send a contribution, you agree to license it under the same terms as this repository. The [README](README.md) and the [LICENSE](LICENSE) file give those terms. You also confirm that you have the right to do so.

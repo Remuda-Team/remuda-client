@@ -6,7 +6,7 @@ Remuda exists because of its contributors. The commit history records who wrote 
 
 | Project | Use | License |
 | --- | --- | --- |
-| [MinHook](https://github.com/TsudaKageyu/minhook) by Tsuda Kageyu, with parts by Vyacheslav Patkov | Hooks in the client | BSD 2-Clause |
+| [MinHook](https://github.com/TsudaKageyu/minhook) by Tsuda Kageyu, with parts by Vyacheslav Patkov | Hooks in the game module | BSD 2-Clause |
 | [doctest](https://github.com/doctest/doctest) by Viktor Kirilov | Automatic tests | MIT |
 
 The build downloads both projects. This repository does not contain copies of them.
