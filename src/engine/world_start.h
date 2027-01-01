@@ -18,7 +18,6 @@ class GameActions {
   virtual ~GameActions() = default;
   virtual void LoadMapGraphics() = 0;
   virtual void StartNewWorld() = 0;
-  virtual void StartTownScripts() = 0;
   virtual void PlacePlayer() = 0;
   virtual void ShowWorld() = 0;
 };

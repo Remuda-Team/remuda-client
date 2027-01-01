@@ -60,11 +60,12 @@ TEST_CASE("the link begins the new world when the title is ready, and not before
   GameLink::OnFrame(4s);
   CHECK(game.code.Calls(kResetGame) == 1);
   CHECK(game.LogHas("world step=mission t=3000"));
-  // The town waits for the first mission.
+  // The town starts inside the request for the first mission, because the game starts scripts only while a script runs.
   CHECK(game.code.Calls(kStartScript) == 0);
   game.Ask("$/content/frontier/missions/intro01/intro01");
-  CHECK(game.code.Calls(kStartScript) == 0);
+  CHECK(game.code.Calls(kStartScript) == 3);
   GameLink::OnFrame(5s);
+  game.Ask("$/content/frontier/missions/intro01/intro01");
   CHECK(game.code.Calls(kStartScript) == 3);
   CHECK(game.LogHas("world step=player"));
 }
@@ -108,6 +109,12 @@ TEST_CASE("scripts of the world start with their arguments, and other scripts do
   CHECK(game.Ask(nullptr) == 0u);
   CHECK(game.code.Calls(kStartScript) == 1);
   CHECK(game.LogHas("script refused bytes=8 name=$/content/ambient/town/beat_duel_rude"));
+}
+
+TEST_CASE("the town does not start before the new world begins") {
+  FalseGame game;
+  game.Ask("$/content/frontier/missions/intro01/intro01");
+  CHECK(game.code.Calls(kStartScript) == 0);
 }
 
 TEST_CASE("after the link stops, the game starts all scripts") {

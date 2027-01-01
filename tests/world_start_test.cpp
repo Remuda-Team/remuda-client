@@ -13,7 +13,6 @@ struct FalseGame : GameActions {
   std::string calls;
   void LoadMapGraphics() override { calls += "graphics "; }
   void StartNewWorld() override { calls += "world "; }
-  void StartTownScripts() override { calls += "scripts "; }
   void PlacePlayer() override { calls += "place "; }
   void ShowWorld() override { calls += "show "; }
 };
@@ -33,15 +32,15 @@ TEST_CASE("the start goes from the title to the world in the order of the game")
   CHECK(game.calls == "graphics world ");
   CHECK(start.OnFrame(kLoading, game, 2s) == Step::WaitMission);
   CHECK(start.OnFrame(kAsked, game, 3s) == Step::WaitPlayer);
-  CHECK(game.calls == "graphics world scripts ");
+  CHECK(game.calls == "graphics world ");
   CHECK(start.OnFrame(kAsked, game, 4s) == Step::WaitPlayer);
   CHECK(start.OnFrame(kInWorld, game, 5s) == Step::WaitPlace);
-  CHECK(game.calls == "graphics world scripts place ");
+  CHECK(game.calls == "graphics world place ");
   // The load of the place can begin some frames later.
   CHECK(start.OnFrame(kInWorld, game, 5s + 16ms) == Step::WaitPlace);
   CHECK(start.OnFrame(kPlaceLoads, game, 6s) == Step::WaitPlace);
   CHECK(start.OnFrame(kInWorld, game, 7s) == Step::Done);
-  CHECK(game.calls == "graphics world scripts place show ");
+  CHECK(game.calls == "graphics world place show ");
 }
 
 TEST_CASE("a completed start does nothing more") {
@@ -71,9 +70,9 @@ TEST_CASE("a step that takes too long stops the start and shows the world") {
   CHECK(start.OnFrame(kAsked, game, 109s) == Step::WaitPlayer);
   CHECK(start.OnFrame(kAsked, game, 111s) == Step::Failed);
   CHECK(start.FailedIn() == Step::WaitPlayer);
-  CHECK(game.calls == "graphics world scripts show ");
+  CHECK(game.calls == "graphics world show ");
   CHECK(start.OnFrame(kInWorld, game, 112s) == Step::Failed);
-  CHECK(game.calls == "graphics world scripts show ");
+  CHECK(game.calls == "graphics world show ");
 }
 
 TEST_CASE("a wait for the title that takes too long changes nothing in the game") {

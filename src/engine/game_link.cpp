@@ -33,6 +33,7 @@ WorldStart g_start;
 StartScript g_start_script = nullptr;
 std::uint32_t g_region_id = 0;
 bool g_mission_asked = false;
+bool g_town_started = false;
 int g_logged = 0;
 
 void* At(SiteIndex site) { return g_image + g_sites[site].rva; }
@@ -44,6 +45,24 @@ T Read(const std::uint8_t* address) {
 }
 std::uint8_t* Object(std::uint32_t rva) { return Read<std::uint8_t*>(g_image + rva); }
 
+std::uint32_t StartTownScript(const char* name, std::uint64_t argument) {
+  std::uint32_t id = 0;
+  g_start_script(&id, name, &argument, sizeof argument);
+  g_report(std::format("town id={:#x} name={}", id, name));
+  return id;
+}
+
+// The game can start a script only while another script runs: it reads the current script, which is empty in a frame.
+// So the town starts inside the request for the first mission.
+void OnFirstMission() {
+  g_mission_asked = true;
+  if (g_town_started || g_start.Current() != WorldStart::Step::WaitMission) return;
+  g_town_started = true;
+  g_region_id = StartTownScript(kRegion, 5);
+  StartTownScript(kTown, 15);
+  StartTownScript(kPeople, 15);
+}
+
 std::uint32_t* OnStartScript(std::uint32_t* id, const char* name, const void* arguments, std::uint32_t bytes) {
   const ScriptAnswer answer = RuleFor(name ? name : "");
   if (g_logged < kLoggedScripts) {
@@ -52,7 +71,7 @@ std::uint32_t* OnStartScript(std::uint32_t* id, const char* name, const void* ar
     g_report(std::format("script {} bytes={} name={}", text, bytes, name ? name : ""));
   }
   if (answer == ScriptAnswer::Start) return g_start_script(id, name, arguments, bytes);
-  if (answer == ScriptAnswer::FirstMission) g_mission_asked = true;
+  if (answer == ScriptAnswer::FirstMission) OnFirstMission();
   *id = answer == ScriptAnswer::FirstMission ? g_region_id : 0;
   return id;
 }
@@ -69,11 +88,6 @@ class RealGame : public GameActions {
     reinterpret_cast<void (*)(void*)>(At(kMapGraphics))(Object(g_data.hud));
   }
   void StartNewWorld() override { CallNative(At(kResetGame)); }
-  void StartTownScripts() override {
-    g_region_id = Start(kRegion, 5);
-    Start(kTown, 15);
-    Start(kPeople, 15);
-  }
   void PlacePlayer() override {
     CallNative(At(kReleasePlace));
     CallNative(At(kCutsceneMode), 0);
@@ -82,14 +96,6 @@ class RealGame : public GameActions {
   void ShowWorld() override { CallNative(At(kFadeIn), 1.0f, 0); }
 
   static std::uint32_t Player() { return static_cast<std::uint32_t>(CallNative(At(kGetPlayer), 0)); }
-
- private:
-  static std::uint32_t Start(const char* name, std::uint64_t argument) {
-    std::uint32_t id = 0;
-    g_start_script(&id, name, &argument, sizeof argument);
-    g_report(std::format("town id={:#x} name={}", id, name));
-    return id;
-  }
 };
 RealGame g_game;
 }  // namespace
@@ -104,7 +110,7 @@ bool GameLink::Install(std::uint8_t* image, std::span<const HookSite> sites, con
   g_report = std::move(report);
   g_start = {};
   g_region_id = 0;
-  g_mission_asked = false;
+  g_mission_asked = g_town_started = false;
   g_logged = 0;
   void* unused[3]{};
   const std::array requests{

@@ -33,7 +33,6 @@ WorldStart::Step WorldStart::OnFrame(const GameView& view, GameActions& game, Du
       break;
     case Step::WaitMission:
       if (!view.mission_asked) break;
-      game.StartTownScripts();
       Go(Step::WaitPlayer, now);
       break;
     case Step::WaitPlayer:
