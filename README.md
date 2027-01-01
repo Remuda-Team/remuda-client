@@ -81,8 +81,12 @@ The game module writes its logs to `build\release\bin\logs`. To turn on a develo
 
 Do not share a log that you made with `crash-details.txt`. It contains pieces of the game's memory, and those can hold private information.
 
+## Contribute
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you send a change. The [AI policy](AI_POLICY.md) tells you how to use and credit AI tools.
+
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+GNU GPL, version 3 only, with an additional permission to combine Remuda with the game. See [LICENSE](LICENSE) and [LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md).
 
 Remuda is not affiliated with or endorsed by Rockstar Games or Take-Two Interactive.
