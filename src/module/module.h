@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 
@@ -18,7 +19,8 @@ struct ModuleConfig {
   bool supported_build = false;
   std::uint32_t process_id = 0;  // for the names of the events
   std::filesystem::path log;
-  std::chrono::milliseconds tick{10'000};
+  std::chrono::milliseconds tick{10'000};        // between two tick lines
+  std::chrono::milliseconds guard_check{1'000};  // between two checks of the hooks
 };
 
 enum class ModuleResult { Refused, Stopped, HookChanged };
@@ -38,5 +40,9 @@ std::filesystem::path LogPath(const std::filesystem::path& dll, std::uint32_t pr
 // Installs the save guard and the counters. Returns after the stop event, or if it refuses to start.
 // It sets the ready event when the start ends, with each result.
 ModuleResult RunModule(const ModuleConfig& config);
+
+// Call it after RunModule. It returns at once if there is no save guard. If there is one, it checks the guard
+// until the process ends. If somebody removes the guard, it tells the launcher and calls guard_lost one time.
+void WatchSaveGuard(const ModuleConfig& config, const std::function<void()>& guard_lost);
 
 }  // namespace remuda

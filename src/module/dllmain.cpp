@@ -28,6 +28,10 @@ DWORD WINAPI Work(void* self) {
   config.process_id = GetCurrentProcessId();
   config.log = remuda::LogPath(PathOf(static_cast<HMODULE>(self)), config.process_id);
   remuda::RunModule(config);
+  remuda::WatchSaveGuard(config, [] {
+    MessageBoxW(nullptr, L"Remuda cannot protect your saves any more.\n\nClose the game now. Do not save.", L"Remuda",
+                MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND);
+  });
   return 0;
 }
 }  // namespace

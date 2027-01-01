@@ -14,6 +14,7 @@ class SaveGuard {
   using Report = std::function<void(std::string_view)>;
 
   static bool Install(void* write_save, void* cloud_save, Report report);
+  static bool Installed();
   static bool Intact();
   static std::uint64_t Refused();
 };

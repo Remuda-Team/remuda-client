@@ -18,10 +18,8 @@ bool StartThroughSteam() {
   const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", L"steam://rungameid/2668510", nullptr, nullptr, SW_SHOWNORMAL));
   return result > 32;
 }
-}  // namespace
 
-int wmain(int argc, wchar_t** argv) {
-  SetConsoleOutputCP(CP_UTF8);
+int Run(int argc, wchar_t** argv) {
   remuda::LauncherOptions options;
   options.dll = OwnFolder() / "remuda_game.dll";
   options.start_game = StartThroughSteam;
@@ -40,4 +38,17 @@ int wmain(int argc, wchar_t** argv) {
   if (stop) return remuda::StopModule(options, std::cout);
   std::cout << "Remuda waits for the game.\n" << std::flush;
   return remuda::Launch(options, std::cout);
+}
+}  // namespace
+
+int wmain(int argc, wchar_t** argv) {
+  SetConsoleOutputCP(CP_UTF8);
+  const int code = Run(argc, argv);
+  // After a double-click, the window closes with the program. Let the player read the message first.
+  DWORD processes[2]{};
+  if (GetConsoleProcessList(processes, 2) == 1) {
+    std::cout << "Press Enter to close this window.\n" << std::flush;
+    std::cin.get();
+  }
+  return code;
 }

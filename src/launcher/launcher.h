@@ -21,7 +21,7 @@ WindowResult WaitForVisibleWindow(std::uint32_t process_id, std::chrono::millise
 // The names of mod files in the game folder: dinput8.dll and each .asi file.
 std::vector<std::wstring> OtherMods(const std::filesystem::path& game_folder);
 
-enum class LoadResult { Loaded, AlreadyLoaded, AccessDenied, ProcessEnded, Failed };
+enum class LoadResult { Loaded, AlreadyLoaded, AccessDenied, ProcessEnded, TimedOut, Failed };
 LoadResult LoadModule(std::uint32_t process_id, const std::filesystem::path& dll);
 
 enum ExitCode : int {

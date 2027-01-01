@@ -6,10 +6,12 @@
 #include <atomic>
 #include <format>
 #include <memory>
+#include <thread>
 
 #include "engine/hook_set.h"
 #include "engine/log.h"
 #include "engine/save_guard.h"
+#include "module/module_state.h"
 
 namespace remuda {
 namespace {
@@ -43,23 +45,23 @@ struct Event {
 };
 
 // Checks everything first, and then installs the save guard before the counters.
-bool StartHooks(const ModuleConfig& config, const std::shared_ptr<Log>& log, HookSet& counters) {
+ModuleStatus StartHooks(const ModuleConfig& config, const std::shared_ptr<Log>& log, HookSet& counters) {
   if (!config.supported_build) {
     log->Line("refused build");
-    return false;
+    return ModuleStatus::RefusedBuild;
   }
   const auto wrong = MismatchedSites({config.image, config.image_size}, config.sites);
   if (config.sites.size() != kSiteCount || !wrong.empty()) {
     std::string names;
     for (const std::string& name : wrong) names += (names.empty() ? "" : ",") + name;
     log->Line("refused sites=" + names);
-    return false;
+    return ModuleStatus::Refused;
   }
   const auto at = [&](SiteIndex site) -> void* { return config.image + config.sites[site].rva; };
   // The guard keeps the log alive after the module stops.
   if (!SaveGuard::Install(at(kWriteSave), at(kCloudSave), [log](std::string_view text) { log->Line(text); })) {
     log->Line("refused hooks=save_guard");
-    return false;
+    return ModuleStatus::Refused;
   }
   const std::array requests{
       HookRequest{at(kPreUpdate), reinterpret_cast<void*>(&PreUpdate), reinterpret_cast<void**>(&g_original_pre_update)},
@@ -67,10 +69,10 @@ bool StartHooks(const ModuleConfig& config, const std::shared_ptr<Log>& log, Hoo
       HookRequest{at(kUnpack), reinterpret_cast<void*>(&Unpack), reinterpret_cast<void**>(&g_original_unpack)}};
   if (!counters.Install(requests)) {
     log->Line("refused hooks=counters saves=guarded");
-    return false;
+    return ModuleStatus::Refused;
   }
   log->Line("start build=ok sites=ok");
-  return true;
+  return ModuleStatus::Running;
 }
 }  // namespace
 
@@ -87,39 +89,56 @@ std::filesystem::path LogPath(const std::filesystem::path& dll, std::uint32_t pr
 }
 
 ModuleResult RunModule(const ModuleConfig& config) {
-  const auto log = std::make_shared<Log>(config.log);
   // Never closed: a later launcher must see that the start is complete.
   const HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, ReadyEventName(config.process_id).c_str());
+  ModuleState* state = CreateModuleState(config.process_id);
   const Event stop(StopEventName(config.process_id));
-  if (!ready || !stop.handle) {
-    log->Line("refused events");
-    SetEvent(ready);
-    return ModuleResult::Refused;
-  }
+  const auto log = std::make_shared<Log>(config.log);
 
   g_pre_update = g_send_packet = g_unpack = 0;
   HookSet counters;
-  const bool started = StartHooks(config, log, counters);
-  SetEvent(ready);
-  if (!started) return ModuleResult::Refused;
+  ModuleStatus status = ModuleStatus::Refused;
+  // Without a way to report, install nothing.
+  if (ready && state && stop.handle && log->IsOpen()) status = StartHooks(config, log, counters);
+  if (state) {
+    state->saves_guarded = SaveGuard::Intact() ? 1 : 0;
+    state->status = status;
+  }
+  if (ready) SetEvent(ready);
+  if (status != ModuleStatus::Running) return ModuleResult::Refused;
 
   using Clock = std::chrono::steady_clock;
   const auto begin = Clock::now();
+  auto next_tick = begin + config.tick;
   auto result = ModuleResult::Stopped;
-  while (WaitForSingleObject(stop.handle, static_cast<DWORD>(config.tick.count())) == WAIT_TIMEOUT) {
-    TickInfo tick{std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - begin).count(),
-                  g_pre_update, g_send_packet, g_unpack, SaveGuard::Refused(), counters.Intact() && SaveGuard::Intact()};
-    log->Line(FormatTick(tick));
-    if (!tick.intact) {
+  while (WaitForSingleObject(stop.handle, static_cast<DWORD>(config.guard_check.count())) == WAIT_TIMEOUT) {
+    const auto now = Clock::now();
+    const bool intact = counters.Intact() && SaveGuard::Intact();
+    const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(now - begin).count();
+    if (now >= next_tick || !intact) {
+      log->Line(FormatTick({seconds, g_pre_update, g_send_packet, g_unpack, SaveGuard::Refused(), intact}));
+      next_tick = now + config.tick;
+    }
+    if (!intact) {
       // Somebody wrote over a hook. Do not write it again.
-      log->Line(std::format("HOOK_CHANGED t={}", tick.seconds));
+      log->Line(std::format("HOOK_CHANGED t={}", seconds));
       result = ModuleResult::HookChanged;
       break;
     }
   }
   counters.Remove();
-  log->Line(SaveGuard::Intact() ? "stop removed=1 saves=guarded" : "stop removed=1 saves=NOT_GUARDED");
+  const bool guarded = SaveGuard::Intact();
+  log->Line(guarded ? "stop removed=1 saves=guarded" : "stop removed=1 saves=NOT_GUARDED");
+  state->saves_guarded = guarded ? 1 : 0;
+  state->status = result == ModuleResult::Stopped ? ModuleStatus::Stopped : ModuleStatus::HookChanged;
   return result;
+}
+
+void WatchSaveGuard(const ModuleConfig& config, const std::function<void()>& guard_lost) {
+  if (!SaveGuard::Installed()) return;
+  while (SaveGuard::Intact()) std::this_thread::sleep_for(config.guard_check);
+  if (ModuleState* state = CreateModuleState(config.process_id)) state->saves_guarded = 0;
+  guard_lost();
 }
 
 }  // namespace remuda

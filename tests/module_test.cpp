@@ -10,6 +10,7 @@
 
 #include "engine/save_guard.h"
 #include "fake_code.h"
+#include "module/module_state.h"
 #include "temp_dir.h"
 
 using namespace remuda;
@@ -33,7 +34,7 @@ struct FakeGame {
       sites[i] = {Sites()[i].name, FakeCode::Rva(i), {}};
       std::memcpy(sites[i].expected.data(), code.At(i), 16);
     }
-    config = {code.Base(), FakeCode::Size(), sites, true, next_id++, dir.path / "logs" / "game.log", 20ms};
+    config = {code.Base(), FakeCode::Size(), sites, true, next_id++, dir.path / "logs" / "game.log", 20ms, 5ms};
     ready = CreateEventW(nullptr, TRUE, FALSE, ReadyEventName(config.process_id).c_str());
     stop = CreateEventW(nullptr, TRUE, FALSE, StopEventName(config.process_id).c_str());
   }
@@ -108,6 +109,52 @@ TEST_CASE("the counters count and the functions of the game still run") {
   CHECK(game.code.Calls(kSendPacket) == 1);
   CHECK(game.WaitForLog("pre_update=3 send_packet=1 unpack=0"));
   CHECK(game.LogHas("intact=1"));
+}
+
+TEST_CASE("the counters pass each argument and the result") {
+  FakeGame game;
+  game.Start();
+  struct Counted {
+    int site, arguments;
+  };
+  const Counted counted[] = {{kPreUpdate, 1}, {kSendPacket, 4}, {kUnpack, 4}};
+  for (const auto& [site, arguments] : counted) {
+    CAPTURE(Sites()[site].name);
+    auto& record = game.code.RecordOf(site);
+    record.result = 0x1122334455667788;
+    const auto call = reinterpret_cast<std::uint64_t (*)(std::uint64_t, std::uint64_t, std::uint64_t, std::uint32_t)>(game.code.At(site));
+    CHECK(call(0x1111111111111111, 0x2222222222222222, 0x3333333333333333, 0x44444444) == 0x1122334455667788);
+    CHECK(record.arguments[0] == 0x1111111111111111);
+    if (arguments < 4) continue;
+    CHECK(record.arguments[1] == 0x2222222222222222);
+    CHECK(record.arguments[2] == 0x3333333333333333);
+    CHECK(static_cast<std::uint32_t>(record.arguments[3]) == 0x44444444);
+  }
+}
+
+TEST_CASE("without a log there are no hooks") {
+  FakeGame game;
+  std::ofstream(game.dir.path / "logs") << "a file in the place of the folder";
+  game.Start();
+  game.Stop();
+  CHECK(game.result == ModuleResult::Refused);
+  game.code.Call(kWriteSave);
+  CHECK(game.code.Calls(kWriteSave) == 1);
+}
+
+TEST_CASE("the player gets a warning if the guard is lost after a stop") {
+  FakeGame game;
+  game.Start();
+  game.Stop();
+  CHECK(ReadModuleState(game.config.process_id).saves_guarded);
+  int warnings = 0;
+  std::thread watch([&] { WatchSaveGuard(game.config, [&] { ++warnings; }); });
+  std::this_thread::sleep_for(50ms);
+  CHECK(ReadModuleState(game.config.process_id).saves_guarded);
+  game.code.WriteReturn(kWriteSave, 42);
+  watch.join();
+  CHECK(warnings == 1);
+  CHECK_FALSE(ReadModuleState(game.config.process_id).saves_guarded);
 }
 
 TEST_CASE("the save guard stays after a stop, and the counters do not") {

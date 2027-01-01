@@ -27,7 +27,8 @@ add_library(remuda_engine STATIC
   src/engine/hook_sites.cpp
   src/engine/log.cpp
   src/engine/save_guard.cpp
-  src/module/module.cpp)
+  src/module/module.cpp
+  src/module/module_state.cpp)
 target_include_directories(remuda_engine PUBLIC src)
 target_link_libraries(remuda_engine PUBLIC minhook bcrypt)
 remuda_options(remuda_engine)

@@ -50,6 +50,8 @@ bool SaveGuard::Install(void* write_save, void* cloud_save, Report report) {
   return true;
 }
 
+bool SaveGuard::Installed() { return g_hooks != nullptr; }
+
 bool SaveGuard::Intact() { return g_hooks && g_hooks->Intact(); }
 
 std::uint64_t SaveGuard::Refused() { return g_saves; }

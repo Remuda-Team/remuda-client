@@ -1,21 +1,34 @@
-// Stands in for remuda_game.dll in the launcher tests: it reports a good start and does nothing to the program.
+// Stands in for remuda_game.dll in the launcher tests. It runs the real module on false game code.
+// The event Local\\RemudaTestBreak-<pid> removes the save hook, as a protection of the game can do.
 #include <windows.h>
 
-#include "engine/log.h"
+#include <array>
+#include <cstring>
+#include <string>
+
+#include "fake_code.h"
 #include "module/module.h"
 
 namespace {
 DWORD WINAPI Work(void* self) {
+  static FakeCode code(static_cast<int>(remuda::kSiteCount));
+  static std::array<remuda::HookSite, remuda::kSiteCount> sites{};
+  for (int i = 0; i < static_cast<int>(remuda::kSiteCount); ++i) {
+    sites[i] = {remuda::Sites()[i].name, FakeCode::Rva(i), {}};
+    std::memcpy(sites[i].expected.data(), code.At(i), 16);
+  }
   wchar_t path[1024]{};
   GetModuleFileNameW(static_cast<HMODULE>(self), path, 1024);
   const DWORD id = GetCurrentProcessId();
-  remuda::Log log(remuda::LogPath(path, id));
-  HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, remuda::ReadyEventName(id).c_str());
-  HANDLE stop = CreateEventW(nullptr, TRUE, FALSE, remuda::StopEventName(id).c_str());
-  log.Line("start build=ok sites=ok");
-  SetEvent(ready);
-  WaitForSingleObject(stop, INFINITE);
-  log.Line("stop removed=1 saves=guarded");
+  static HANDLE broken = CreateEventW(nullptr, TRUE, FALSE, (L"Local\\RemudaTestBreak-" + std::to_wstring(id)).c_str());
+  const auto breaker = [](void*) -> DWORD {
+    WaitForSingleObject(broken, INFINITE);
+    code.WriteReturn(remuda::kWriteSave, 42);
+    return 0;
+  };
+  CloseHandle(CreateThread(nullptr, 0, breaker, nullptr, 0, nullptr));
+  // One check in an hour: the stop command must see the lost guard by itself.
+  remuda::RunModule({code.Base(), FakeCode::Size(), sites, true, id, remuda::LogPath(path, id), std::chrono::hours(1), std::chrono::hours(1)});
   return 0;
 }
 }  // namespace

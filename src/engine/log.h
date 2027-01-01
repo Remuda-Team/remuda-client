@@ -12,6 +12,7 @@ class Log {
  public:
   // Makes the folder, and replaces an older file with the same name.
   explicit Log(const std::filesystem::path& path);
+  bool IsOpen() const { return file_.is_open(); }
   void Line(std::string_view text);
 
  private:

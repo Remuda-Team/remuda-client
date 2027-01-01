@@ -175,3 +175,56 @@ TEST_CASE("the stop command stops the module one time") {
   // Another start cannot load a module that stopped.
   CHECK(game.Start() == kNotLoaded);
 }
+
+TEST_CASE("the stop command tells the player if the guard is lost") {
+  Game game;
+  const auto id = game.Run();
+  REQUIRE(game.Start() == kLoaded);
+  HANDLE broken = CreateEventW(nullptr, TRUE, FALSE, (L"Local\\RemudaTestBreak-" + std::to_wstring(id)).c_str());
+  SetEvent(broken);
+  std::this_thread::sleep_for(300ms);
+  CHECK(StopModule(game.options, game.out) == kNotLoaded);
+  CHECK(game.Said("Remuda stopped, but it cannot protect your saves. Close the game now."));
+  CloseHandle(broken);
+}
+
+TEST_CASE("without a log folder the module refuses, and the game can save") {
+  Game game;
+  std::ofstream(game.options.dll.parent_path() / "logs") << "a file in the place of the folder";
+  game.Run();
+  CHECK(game.Start() == kNotLoaded);
+  CHECK_FALSE(game.Said("cannot save"));
+}
+
+TEST_CASE("a launcher from another folder finds the module that runs") {
+  Game game;
+  game.Run();
+  REQUIRE(game.Start() == kLoaded);
+  const auto other = game.dir.path / "other";
+  fs::create_directories(other);
+  fs::copy_file(game.options.dll, other / game.options.dll.filename());
+  game.options.dll = other / game.options.dll.filename();
+  CHECK(game.Start() == kLoaded);
+}
+
+TEST_CASE("two launchers at the same moment load one module") {
+  Game game;
+  game.Run();
+  ExitCode codes[2] = {kUsage, kUsage};
+  std::ostringstream outs[2];
+  std::thread other([&] { codes[1] = Launch(game.options, outs[1]); });
+  codes[0] = Launch(game.options, outs[0]);
+  other.join();
+  CHECK(codes[0] == kLoaded);
+  CHECK(codes[1] == kLoaded);
+}
+
+TEST_CASE("a module that does not answer gives a warning about saves") {
+  Game game;
+  game.Run();
+  // A Windows DLL stands in for a module that never reports.
+  game.options.dll = L"C:\\Windows\\System32\\version.dll";
+  game.options.ready_timeout = 300ms;
+  CHECK(game.Start() == kNotLoaded);
+  CHECK(game.Said("Restart the game before you save."));
+}

@@ -4,12 +4,11 @@
 #include <tlhelp32.h>
 
 #include <algorithm>
-#include <fstream>
-#include <iterator>
 #include <optional>
 #include <thread>
 
 #include "module/module.h"
+#include "module/module_state.h"
 
 namespace remuda {
 namespace {
@@ -83,11 +82,7 @@ BOOL CALLBACK FindWindowOfProcess(HWND window, LPARAM parameter) {
   return !search.found;
 }
 
-std::string ReadText(const std::filesystem::path& path) {
-  std::ifstream file(path, std::ios::binary);
-  return {std::istreambuf_iterator<char>(file), {}};
-}
-bool Has(const std::string& text, std::string_view part) { return text.find(part) != std::string::npos; }
+constexpr std::string_view kCannotSave = "The game cannot save until you restart it.\n";
 
 ExitCode Say(std::ostream& out, ExitCode code, std::string_view text) {
   out << text << '\n';
@@ -99,22 +94,27 @@ ExitCode Unsupported(std::ostream& out) {
 }
 ExitCode AccessDenied(std::ostream& out) { return Say(out, kAccessDenied, "Windows refused access to the game. Remuda did not load."); }
 
-// Waits for the module, and reads its log.
+// The module can still start later, so the player must not trust a save.
+ExitCode NotSure(std::ostream& out) {
+  return Say(out, kNotLoaded, "Remuda did not answer. Restart the game before you save.");
+}
+
+// Waits for the module, and reads its state.
 ExitCode ReportModule(HANDLE process, std::uint32_t process_id, const LauncherOptions& options, std::ostream& out) {
   const Handle ready(CreateEventW(nullptr, TRUE, FALSE, ReadyEventName(process_id).c_str()));
+  if (!ready) return NotSure(out);
   const HANDLE waits[] = {ready.get(), process};
-  const DWORD result = ready ? WaitForMultipleObjects(2, waits, FALSE, static_cast<DWORD>(options.ready_timeout.count())) : WAIT_FAILED;
-  if (result == WAIT_OBJECT_0 + 1) return GameClosed(out);
+  const DWORD result = WaitForMultipleObjects(2, waits, FALSE, static_cast<DWORD>(options.ready_timeout.count()));
+  if (HasEnded(process)) return GameClosed(out);
+  const ModuleReport report = ReadModuleState(process_id);
+  if (result != WAIT_OBJECT_0 || !report.known) return NotSure(out);
 
-  const std::string log = ReadText(LogPath(options.dll, process_id));
-  if (result == WAIT_OBJECT_0) {
-    if (Has(log, "refused build")) return Unsupported(out);
-    if (log.starts_with("start ") && !Has(log, "\nstop ")) {
-      return Say(out, kLoaded, "Remuda is loaded. The game cannot save until you restart it.");
-    }
+  if (report.status == ModuleStatus::RefusedBuild) return Unsupported(out);
+  if (report.status == ModuleStatus::Running && report.saves_guarded) {
+    return Say(out, kLoaded, "Remuda is loaded. The game cannot save until you restart it.");
   }
   Say(out, kNotLoaded, "Remuda could not load. See the log.");
-  if (Has(log, "saves=guarded")) out << "The game cannot save until you restart it.\n";
+  if (report.saves_guarded) out << kCannotSave;
   return kNotLoaded;
 }
 }  // namespace
@@ -189,7 +189,7 @@ LoadResult LoadModule(std::uint32_t process_id, const std::filesystem::path& dll
   const DWORD waited = WaitForMultipleObjects(2, waits, FALSE, 30'000);
   if (HasEnded(process.get())) return LoadResult::ProcessEnded;
   // After a time limit the thread can still read the path, so the memory stays.
-  if (waited != WAIT_OBJECT_0) return LoadResult::Failed;
+  if (waited != WAIT_OBJECT_0) return LoadResult::TimedOut;
   VirtualFreeEx(process.get(), remote, 0, MEM_RELEASE);
   return HasModule(process_id, name) ? LoadResult::Loaded : LoadResult::Failed;
 }
@@ -229,6 +229,7 @@ ExitCode Launch(const LauncherOptions& options, std::ostream& out) {
     case LoadResult::AccessDenied: return AccessDenied(out);
     case LoadResult::ProcessEnded: return GameClosed(out);
     case LoadResult::Failed: return Say(out, kNotLoaded, "Remuda could not load. See the log.");
+    case LoadResult::TimedOut: return NotSure(out);
     case LoadResult::Loaded:
     case LoadResult::AlreadyLoaded: break;
   }
@@ -242,9 +243,14 @@ ExitCode StopModule(const LauncherOptions& options, std::ostream& out) {
     if (!stop) continue;
     SetEvent(stop.get());
     const auto end = Clock::now() + std::chrono::seconds(5);
-    while (!Has(ReadText(LogPath(options.dll, id)), "\nstop ")) {
+    ModuleReport report = ReadModuleState(id);
+    while (report.status == ModuleStatus::Running) {
       if (Clock::now() >= end) return Say(out, kNotLoaded, "Remuda did not stop. Close the game.");
       std::this_thread::sleep_for(kPoll);
+      report = ReadModuleState(id);
+    }
+    if (!report.saves_guarded) {
+      return Say(out, kNotLoaded, "Remuda stopped, but it cannot protect your saves. Close the game now. Do not save.");
     }
     stopped = true;
   }
