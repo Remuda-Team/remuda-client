@@ -8,6 +8,7 @@
 #include <memory>
 #include <thread>
 
+#include "engine/crash_log.h"
 #include "engine/hook_set.h"
 #include "engine/log.h"
 #include "engine/save_guard.h"
@@ -81,6 +82,8 @@ ModuleStatus StartHooks(const ModuleConfig& config, const std::shared_ptr<Log>& 
     return ModuleStatus::Refused;
   }
   log->Line(config.world ? "start build=ok sites=ok world=1" : "start build=ok sites=ok");
+  // For the tests of the direct start. The log stays on this computer.
+  if (config.world) CrashLog::Install(config.image, config.image_size, [log](std::string_view text) { log->Line(text); });
   g_world = config.world != nullptr;
   return ModuleStatus::Running;
 }
@@ -148,6 +151,7 @@ ModuleResult RunModule(const ModuleConfig& config) {
   counters.Remove();
   g_world = false;
   GameLink::Remove();
+  CrashLog::Remove();
   const bool guarded = SaveGuard::Intact();
   log->Line(guarded ? "stop removed=1 saves=guarded" : "stop removed=1 saves=NOT_GUARDED");
   state->saves_guarded = guarded ? 1 : 0;

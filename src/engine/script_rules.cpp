@@ -6,7 +6,7 @@
 namespace remuda {
 namespace {
 constexpr std::string_view kFirstMission = "$/content/frontier/missions/intro01/intro01";
-constexpr std::array<std::string_view, 11> kWorld{
+constexpr std::array<std::string_view, 13> kWorld{
     "scripting/designerdefined/player",
     "scripting/designerdefined/ui/fuieventmonitor",
     "init/rdr2init_each_load",
@@ -18,6 +18,8 @@ constexpr std::array<std::string_view, 11> kWorld{
     "$/content/frontier/cholla_springs/chollasprings",
     "$/content/frontier/cholla_springs/armadillo/armadillo",
     "$/content/init/pop/arm_population",
+    "armadillovol",
+    "chollaspringsvol",
 };
 
 char Plain(char c) {

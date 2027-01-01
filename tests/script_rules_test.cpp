@@ -10,7 +10,7 @@ TEST_CASE("the scripts of the open world start") {
         "scripting/DesignerDefined/short_update_thread", "scripting/DesignerDefined/medium_update_thread",
         "scripting/DesignerDefined/long_update_thread", "$/content/frontier/pr_frontier", "init/rdr2init_gringo_fro",
         "$/content/frontier/cholla_springs/chollasprings", "$/content/frontier/cholla_springs/armadillo/armadillo",
-        "$/content/init/pop/arm_population"}) {
+        "$/content/init/pop/arm_population", "ArmadilloVol", "ChollaSpringsVol"}) {
     CAPTURE(name);
     CHECK(RuleFor(name) == ScriptAnswer::Start);
   }
