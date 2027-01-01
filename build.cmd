@@ -11,4 +11,4 @@ if "%VS%"=="" echo The C++ workload of Visual Studio is not installed.& exit /b 
 call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 cmake --preset %PRESET% || exit /b 1
 cmake --build --preset %PRESET% || exit /b 1
-ctest --preset %PRESET%
+ctest --preset %PRESET% --parallel 4
