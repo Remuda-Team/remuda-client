@@ -60,10 +60,11 @@ struct FakeGame {
     for (int i = 0; i < 250 && !LogHas(text); ++i) std::this_thread::sleep_for(20ms);
     return LogHas(text);
   }
-  bool Save(int& state) {
+  bool Save(int& state, const char* name = "REDDEAD2HCOR0.SAV") {
     std::uint8_t storage[0x100]{};
     std::memcpy(storage + 0x54, &state, 4);
-    const bool answer = reinterpret_cast<bool (*)(void*)>(code.At(kWriteSave))(storage);
+    using Write = bool (*)(void*, std::uint64_t, std::uint64_t, const wchar_t*, const char*, const void*, std::uint64_t, std::uint64_t, const char*);
+    const bool answer = reinterpret_cast<Write>(code.At(kWriteSave))(storage, 2, 3, L"title", name, this, 7, 8, "details");
     std::memcpy(&state, storage + 0x54, 4);
     return answer;
   }
@@ -81,6 +82,49 @@ TEST_CASE("a save gives success and the game never writes it") {
   CHECK(game.code.Calls(kWriteSave) == 0);
   CHECK(SaveGuard::Refused() == before + 1);
   CHECK(game.LogHas("save refused n="));
+}
+
+TEST_CASE("the multiplayer save goes to the memory of the game") {
+  FakeGame game;
+  game.Start();
+  const auto before = SaveGuard::Refused();
+  int state = 0;
+  const char* name = "RDR2MPSAVE.SAV";
+  CHECK(game.Save(state, name));
+  CHECK(state == 0);  // the game sets the state, not the guard
+  CHECK(SaveGuard::Refused() == before);
+  const auto& record = game.code.RecordOf(kWriteSave);
+  REQUIRE(record.calls == 1);
+  CHECK(record.arguments[1] == 2);
+  CHECK(record.arguments[2] == 3);
+  CHECK(reinterpret_cast<const wchar_t*>(record.arguments[3]) == std::wstring(L"title"));
+  CHECK(record.stack_arguments[0] == reinterpret_cast<std::uint64_t>(name));
+  CHECK(record.stack_arguments[1] == reinterpret_cast<std::uint64_t>(&game));
+  CHECK(record.stack_arguments[2] == 7);
+  CHECK(record.stack_arguments[3] == 8);
+  CHECK(reinterpret_cast<const char*>(record.stack_arguments[4]) == std::string("details"));
+}
+
+TEST_CASE("only the exact name of the multiplayer save goes through") {
+  FakeGame game;
+  game.Start();
+  for (const char* name : {"RDR2MPSAVE.SAV2", "RDR2MPSAVE", "rdr2mpsave.sav", "RDR2SAVE0.SAV", "RDR2EXTRAS.SAV", "", static_cast<const char*>(nullptr)}) {
+    int state = 0;
+    CHECK(game.Save(state, name));
+    CHECK(state == 7);
+  }
+  CHECK(game.code.Calls(kWriteSave) == 0);
+}
+
+TEST_CASE("the log does not grow with each save") {
+  FakeGame game;
+  game.Start();
+  for (int i = 0; i < 1000; ++i) {
+    int state = 0;
+    game.Save(state);
+  }
+  const std::string log = game.ReadLog();
+  CHECK(log.size() < 4000);
 }
 
 TEST_CASE("a save while the storage is busy gives no success, as in the game") {

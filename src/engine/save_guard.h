@@ -6,7 +6,8 @@
 
 namespace remuda {
 
-// Stops each save write of the game and tells the game that the save is written.
+// Stops each save write to the disk and tells the game that the save is written.
+// The multiplayer save RDR2MPSAVE.SAV goes through, because the game keeps it in memory only.
 // It stays until the game closes, so there is no function to remove it.
 class SaveGuard {
  public:

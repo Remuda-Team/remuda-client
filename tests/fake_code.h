@@ -8,10 +8,10 @@
 #include <stdexcept>
 
 // Small functions in memory that stand in for functions of the game.
-// Each one adds 1 to its counter, keeps its first four arguments, and returns the value in its record (1 at the start).
+// Each one adds 1 to its counter, keeps its first nine arguments, and returns the value in its record (1 at the start).
 class FakeCode {
  public:
-  static constexpr std::size_t kStep = 0x40;
+  static constexpr std::size_t kStep = 0x80;
 
   explicit FakeCode(int functions) {
     memory_ = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, 0x2000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
@@ -32,6 +32,7 @@ class FakeCode {
     int calls;
     std::uint64_t arguments[4];
     std::uint64_t result;
+    std::uint64_t stack_arguments[5];
   };
   Record& RecordOf(int i) const { return reinterpret_cast<Record*>(memory_ + 0x1000)[i]; }
   int& Calls(int i) const { return RecordOf(i).calls; }
@@ -54,6 +55,11 @@ class FakeCode {
                                  0x48, 0x89, 0x50, 0x10,              // mov [rax+16], rdx
                                  0x4C, 0x89, 0x40, 0x18,              // mov [rax+24], r8
                                  0x4C, 0x89, 0x48, 0x20,              // mov [rax+32], r9
+                                 0x48, 0x8B, 0x4C, 0x24, 0x28, 0x48, 0x89, 0x48, 0x30,  // argument 5, through rcx
+                                 0x48, 0x8B, 0x4C, 0x24, 0x30, 0x48, 0x89, 0x48, 0x38,  // argument 6
+                                 0x48, 0x8B, 0x4C, 0x24, 0x38, 0x48, 0x89, 0x48, 0x40,  // argument 7
+                                 0x48, 0x8B, 0x4C, 0x24, 0x40, 0x48, 0x89, 0x48, 0x48,  // argument 8
+                                 0x48, 0x8B, 0x4C, 0x24, 0x48, 0x48, 0x89, 0x48, 0x50,  // argument 9
                                  0x48, 0x8B, 0x40, 0x28,              // mov rax, [rax+40]
                                  0xC3};                               // ret
     static_assert(offsetof(Record, arguments) == 8 && offsetof(Record, result) == 40);
