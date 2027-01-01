@@ -84,4 +84,4 @@ Do not say that a feature works before a test shows it. Record a failed test and
 
 ## License
 
-When you send a contribution, you agree to license it under the same terms as this repository. The [README](README.md) and the [LICENSE](LICENSE) file give those terms. You also confirm that you have the right to do so.
+Remuda uses the [GNU GPL, version 3 only](LICENSE), with an [additional permission](LICENSE-EXCEPTION.md) to combine it with the game. When you send a contribution, you agree to license it under these terms, including the permission. You also confirm that you have the right to do so.
