@@ -1,0 +1,18 @@
+# Fails if Git tracks a file type that can come from the game, or a program.
+find_program(GIT git REQUIRED)
+execute_process(COMMAND ${GIT} ls-files WORKING_DIRECTORY ${REPO}
+  OUTPUT_VARIABLE files RESULT_VARIABLE code OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(NOT code EQUAL 0)
+  message(FATAL_ERROR "git ls-files failed")
+endif()
+string(REPLACE "\n" ";" files "${files}")
+set(bad "")
+foreach(file IN LISTS files)
+  string(TOLOWER "${file}" lower)
+  if(lower MATCHES "\\.(rpf|exe|dll|asi|sco|wsc|csc|xsc|wtd|wvd|wft)$")
+    list(APPEND bad "${file}")
+  endif()
+endforeach()
+if(bad)
+  message(FATAL_ERROR "Git tracks files that must not be in the repository: ${bad}")
+endif()
