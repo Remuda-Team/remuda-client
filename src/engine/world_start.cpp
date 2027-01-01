@@ -2,7 +2,7 @@
 
 namespace remuda {
 namespace {
-constexpr int kPlaying = 3, kQuitting = 6;
+constexpr int kPlaying = 3, kLoading = 5, kQuitting = 6;
 }
 
 void WorldStart::Go(Step step, Duration now) {
@@ -42,7 +42,9 @@ WorldStart::Step WorldStart::OnFrame(const GameView& view, GameActions& game, Du
       Go(Step::WaitPlace, now);
       break;
     case Step::WaitPlace:
+      if (view.state == kLoading) place_loaded_ = true;
       if (view.state != kPlaying || !view.has_player) break;
+      if (!place_loaded_ && now - entered_ < kSettle) break;
       game.ShowWorld();
       Go(Step::Done, now);
       break;

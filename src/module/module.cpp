@@ -17,12 +17,16 @@ namespace remuda {
 namespace {
 std::atomic<std::uint64_t> g_pre_update{0}, g_send_packet{0}, g_unpack{0};
 
+std::atomic<bool> g_world{false};
+std::chrono::steady_clock::time_point g_begin;
+
 std::uint64_t (*g_original_pre_update)(void*) = nullptr;
 std::uint64_t (*g_original_send_packet)(void*, void*, void*, std::int32_t) = nullptr;
 std::uint64_t (*g_original_unpack)(void*, void*, void*, std::uint32_t) = nullptr;
 
 std::uint64_t PreUpdate(void* self) {
   ++g_pre_update;
+  if (g_world) GameLink::OnFrame(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_begin));
   return g_original_pre_update(self);
 }
 std::uint64_t SendPacket(void* self, void* address, void* packet, std::int32_t extra) {
@@ -71,7 +75,13 @@ ModuleStatus StartHooks(const ModuleConfig& config, const std::shared_ptr<Log>& 
     log->Line("refused hooks=counters saves=guarded");
     return ModuleStatus::Refused;
   }
-  log->Line("start build=ok sites=ok");
+  if (config.world && !GameLink::Install(config.image, config.sites, *config.world, [log](std::string_view text) { log->Line(text); })) {
+    counters.Remove();
+    log->Line("refused hooks=world saves=guarded");
+    return ModuleStatus::Refused;
+  }
+  log->Line(config.world ? "start build=ok sites=ok world=1" : "start build=ok sites=ok");
+  g_world = config.world != nullptr;
   return ModuleStatus::Running;
 }
 }  // namespace
@@ -83,6 +93,13 @@ std::string FormatTick(const TickInfo& tick) {
 
 std::wstring ReadyEventName(std::uint32_t process_id) { return std::format(L"Local\\RemudaReady-{}", process_id); }
 std::wstring StopEventName(std::uint32_t process_id) { return std::format(L"Local\\RemudaStop-{}", process_id); }
+
+std::wstring WorldEventName(std::uint32_t process_id) { return std::format(L"Local\\RemudaWorld-{}", process_id); }
+bool WantsWorld(std::uint32_t process_id) {
+  const HANDLE event = OpenEventW(SYNCHRONIZE, FALSE, WorldEventName(process_id).c_str());
+  if (event) CloseHandle(event);
+  return event != nullptr;
+}
 
 std::filesystem::path LogPath(const std::filesystem::path& dll, std::uint32_t process_id) {
   return dll.parent_path() / "logs" / std::format("game-{}.log", process_id);
@@ -96,6 +113,8 @@ ModuleResult RunModule(const ModuleConfig& config) {
   const auto log = std::make_shared<Log>(config.log);
 
   g_pre_update = g_send_packet = g_unpack = 0;
+  g_world = false;
+  g_begin = std::chrono::steady_clock::now();
   HookSet counters;
   ModuleStatus status = ModuleStatus::Refused;
   // Without a way to report, install nothing.
@@ -113,7 +132,7 @@ ModuleResult RunModule(const ModuleConfig& config) {
   auto result = ModuleResult::Stopped;
   while (WaitForSingleObject(stop.handle, static_cast<DWORD>(config.guard_check.count())) == WAIT_TIMEOUT) {
     const auto now = Clock::now();
-    const bool intact = counters.Intact() && SaveGuard::Intact();
+    const bool intact = counters.Intact() && SaveGuard::Intact() && (!config.world || GameLink::Intact());
     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(now - begin).count();
     if (now >= next_tick || !intact) {
       log->Line(FormatTick({seconds, g_pre_update, g_send_packet, g_unpack, SaveGuard::Refused(), intact}));
@@ -127,6 +146,8 @@ ModuleResult RunModule(const ModuleConfig& config) {
     }
   }
   counters.Remove();
+  g_world = false;
+  GameLink::Remove();
   const bool guarded = SaveGuard::Intact();
   log->Line(guarded ? "stop removed=1 saves=guarded" : "stop removed=1 saves=NOT_GUARDED");
   state->saves_guarded = guarded ? 1 : 0;

@@ -27,8 +27,11 @@ DWORD WINAPI Work(void* self) {
     return 0;
   };
   CloseHandle(CreateThread(nullptr, 0, breaker, nullptr, 0, nullptr));
+  // All values are 0 here, so the false game never shows its title.
+  static constexpr remuda::GameData data{0x1a00, 0x1a08, 0x1a10, 0x1a18, 0x1a20};
   // One check in an hour: the stop command must see the lost guard by itself.
-  remuda::RunModule({code.Base(), FakeCode::Size(), sites, true, id, remuda::LogPath(path, id), std::chrono::hours(1), std::chrono::hours(1)});
+  remuda::RunModule({code.Base(), FakeCode::Size(), sites, true, id, remuda::LogPath(path, id), std::chrono::hours(1), std::chrono::hours(1),
+                     remuda::WantsWorld(id) ? &data : nullptr});
   return 0;
 }
 }  // namespace

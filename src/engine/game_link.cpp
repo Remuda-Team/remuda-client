@@ -1,0 +1,155 @@
+#include "engine/game_link.h"
+
+#include <array>
+#include <cstring>
+#include <format>
+#include <string>
+
+#include "engine/hook_set.h"
+#include "engine/native_call.h"
+#include "engine/script_rules.h"
+
+namespace remuda {
+namespace {
+constexpr GameData kRealData{.state = 0x22d9bd0, .title = 0x2ac50d0, .menu = 0x2aac8b8, .saves = 0x2c456e8, .hud = 0x2c456c8};
+constexpr std::size_t kTitleDrawn = 0x34, kMenuDrawn = 0x3c0, kSavesOff = 0x292c;
+constexpr int kPlaying = 3;
+constexpr int kLoggedScripts = 300;
+
+constexpr const char* kRegion = "$/content/frontier/cholla_springs/chollasprings";
+constexpr const char* kTown = "$/content/frontier/cholla_springs/armadillo/armadillo";
+constexpr const char* kPeople = "$/content/init/pop/arm_population";
+// The open street in Armadillo.
+constexpr float kSpawn[3] = {-2147.0f, 16.8f, 2603.4f};
+
+using StartScript = std::uint32_t* (*)(std::uint32_t* id, const char* name, const void* arguments, std::uint32_t bytes);
+
+std::uint8_t* g_image = nullptr;
+std::span<const HookSite> g_sites;
+GameData g_data{};
+GameLink::Report g_report;
+HookSet* g_hooks = nullptr;
+WorldStart g_start;
+StartScript g_start_script = nullptr;
+std::uint32_t g_region_id = 0;
+bool g_mission_asked = false;
+int g_logged = 0;
+
+void* At(SiteIndex site) { return g_image + g_sites[site].rva; }
+template <typename T>
+T Read(const std::uint8_t* address) {
+  T value;
+  std::memcpy(&value, address, sizeof value);
+  return value;
+}
+std::uint8_t* Object(std::uint32_t rva) { return Read<std::uint8_t*>(g_image + rva); }
+
+std::uint32_t* OnStartScript(std::uint32_t* id, const char* name, const void* arguments, std::uint32_t bytes) {
+  const ScriptAnswer answer = RuleFor(name ? name : "");
+  if (g_logged < kLoggedScripts) {
+    ++g_logged;
+    const char* text = answer == ScriptAnswer::Start ? "start" : answer == ScriptAnswer::Refuse ? "refused" : "first_mission";
+    g_report(std::format("script {} bytes={} name={}", text, bytes, name ? name : ""));
+  }
+  if (answer == ScriptAnswer::Start) return g_start_script(id, name, arguments, bytes);
+  if (answer == ScriptAnswer::FirstMission) g_mission_asked = true;
+  *id = answer == ScriptAnswer::FirstMission ? g_region_id : 0;
+  return id;
+}
+
+void OnSaveRequest(NativeContext* context) {
+  if (context->result) *context->result = 0;
+}
+// These two script functions give no answer.
+void OnQuietSaveRequest(NativeContext*) {}
+
+class RealGame : public GameActions {
+ public:
+  void LoadMapGraphics() override {
+    reinterpret_cast<void (*)(void*)>(At(kMapGraphics))(Object(g_data.hud));
+  }
+  void StartNewWorld() override { CallNative(At(kResetGame)); }
+  void StartTownScripts() override {
+    g_region_id = Start(kRegion, 5);
+    Start(kTown, 15);
+    Start(kPeople, 15);
+  }
+  void PlacePlayer() override {
+    CallNative(At(kReleasePlace));
+    CallNative(At(kCutsceneMode), 0);
+    CallNative(At(kTeleport), Player(), static_cast<const void*>(kSpawn), 1, 1, 1);
+  }
+  void ShowWorld() override { CallNative(At(kFadeIn), 1.0f, 0); }
+
+  static std::uint32_t Player() { return static_cast<std::uint32_t>(CallNative(At(kGetPlayer), 0)); }
+
+ private:
+  static std::uint32_t Start(const char* name, std::uint64_t argument) {
+    std::uint32_t id = 0;
+    g_start_script(&id, name, &argument, sizeof argument);
+    g_report(std::format("town id={:#x} name={}", id, name));
+    return id;
+  }
+};
+RealGame g_game;
+}  // namespace
+
+const GameData& RealGameData() { return kRealData; }
+
+bool GameLink::Install(std::uint8_t* image, std::span<const HookSite> sites, const GameData& data, Report report) {
+  if (g_hooks) return false;
+  g_image = image;
+  g_sites = sites;
+  g_data = data;
+  g_report = std::move(report);
+  g_start = {};
+  g_region_id = 0;
+  g_mission_asked = false;
+  g_logged = 0;
+  void* unused[3]{};
+  const std::array requests{
+      HookRequest{At(kStartScript), reinterpret_cast<void*>(&OnStartScript), reinterpret_cast<void**>(&g_start_script)},
+      HookRequest{At(kSaveGame), reinterpret_cast<void*>(&OnSaveRequest), &unused[0]},
+      HookRequest{At(kHardSave), reinterpret_cast<void*>(&OnQuietSaveRequest), &unused[1]},
+      HookRequest{At(kSoftSave), reinterpret_cast<void*>(&OnQuietSaveRequest), &unused[2]}};
+  auto* hooks = new HookSet;
+  if (!hooks->Install(requests)) {
+    delete hooks;
+    return false;
+  }
+  g_hooks = hooks;
+  return true;
+}
+
+bool GameLink::Intact() { return g_hooks && g_hooks->Intact(); }
+
+void GameLink::Remove() {
+  if (!g_hooks) return;
+  g_hooks->Remove();
+  delete g_hooks;
+  g_hooks = nullptr;
+}
+
+void GameLink::OnFrame(std::chrono::milliseconds now) {
+  if (std::uint8_t* saves = Object(g_data.saves)) saves[kSavesOff] = 1;
+  const WorldStart::Step before = g_start.Current();
+  if (before == WorldStart::Step::Done || before == WorldStart::Step::Failed) return;
+
+  const std::uint8_t* title = Object(g_data.title);
+  const std::uint8_t* menu = Object(g_data.menu);
+  GameView view;
+  view.state = Read<std::int32_t>(g_image + g_data.state);
+  // Without these objects, the game is not ready.
+  view.title_drawn = !title || !menu || !Object(g_data.hud) || title[kTitleDrawn] != 0 || menu[kMenuDrawn] != 0;
+  view.mission_asked = g_mission_asked;
+  const bool needs_player = before == WorldStart::Step::WaitPlayer || before == WorldStart::Step::WaitPlace;
+  view.has_player = needs_player && view.state == kPlaying && RealGame::Player() != 0;
+
+  const WorldStart::Step after = g_start.OnFrame(view, g_game, now);
+  if (after == before) return;
+  g_report(after == WorldStart::Step::Failed
+               ? std::format("world failed in={} state={} t={}", Name(g_start.FailedIn()), view.state, now.count())
+               : std::format("world step={} t={}", Name(after), now.count()));
+}
+
+}  // namespace remuda

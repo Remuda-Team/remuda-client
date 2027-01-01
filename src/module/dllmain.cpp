@@ -27,6 +27,7 @@ DWORD WINAPI Work(void* self) {
   config.supported_build = remuda::IsSupportedBuild(remuda::Sha256File(PathOf(nullptr)).value_or(""));
   config.process_id = GetCurrentProcessId();
   config.log = remuda::LogPath(PathOf(static_cast<HMODULE>(self)), config.process_id);
+  if (remuda::WantsWorld(config.process_id)) config.world = &remuda::RealGameData();
   remuda::RunModule(config);
   remuda::WatchSaveGuard(config, [] {
     MessageBoxW(nullptr, L"Remuda cannot protect your saves any more.\n\nClose the game now. Do not save.", L"Remuda",

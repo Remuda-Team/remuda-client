@@ -30,6 +30,8 @@ class WorldStart {
   using Duration = std::chrono::milliseconds;
   static constexpr Duration kLimit{60'000};  // for each step
 
+  static constexpr Duration kSettle{2'000};  // after the player moves, the load of the place can begin some frames later
+
   // Call it in each frame, with the time since the start of the module.
   Step OnFrame(const GameView& view, GameActions& game, Duration now);
   Step Current() const { return step_; }
@@ -42,6 +44,7 @@ class WorldStart {
   Step failed_in_ = Step::Done;
   Duration entered_{0};
   bool started_ = false;
+  bool place_loaded_ = false;  // the game went to the loading state after the player moved
 };
 
 const char* Name(WorldStart::Step step);

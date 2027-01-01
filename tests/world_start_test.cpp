@@ -37,6 +37,8 @@ TEST_CASE("the start goes from the title to the world in the order of the game")
   CHECK(start.OnFrame(kAsked, game, 4s) == Step::WaitPlayer);
   CHECK(start.OnFrame(kInWorld, game, 5s) == Step::WaitPlace);
   CHECK(game.calls == "graphics world scripts place ");
+  // The load of the place can begin some frames later.
+  CHECK(start.OnFrame(kInWorld, game, 5s + 16ms) == Step::WaitPlace);
   CHECK(start.OnFrame(kPlaceLoads, game, 6s) == Step::WaitPlace);
   CHECK(start.OnFrame(kInWorld, game, 7s) == Step::Done);
   CHECK(game.calls == "graphics world scripts place show ");
@@ -45,7 +47,8 @@ TEST_CASE("the start goes from the title to the world in the order of the game")
 TEST_CASE("a completed start does nothing more") {
   FalseGame game;
   WorldStart start;
-  for (const GameView& view : {kTitle, kAsked, kInWorld, kInWorld}) start.OnFrame(view, game, 1s);
+  for (const GameView& view : {kTitle, kAsked, kInWorld}) start.OnFrame(view, game, 1s);
+  start.OnFrame(kInWorld, game, 1s + WorldStart::kSettle);
   REQUIRE(start.Current() == Step::Done);
   const std::string calls = game.calls;
   for (const GameView& view : {kTitle, kAsked, kInWorld, kLoading}) CHECK(start.OnFrame(view, game, 200s) == Step::Done);

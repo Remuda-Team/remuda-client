@@ -23,6 +23,7 @@ endfunction()
 
 add_library(remuda_engine STATIC
   src/engine/build_id.cpp
+  src/engine/game_link.cpp
   src/engine/hook_set.cpp
   src/engine/hook_sites.cpp
   src/engine/log.cpp
@@ -64,6 +65,7 @@ remuda_options(false_module)
 add_executable(remuda-tests
   tests/main.cpp
   tests/build_id_test.cpp
+  tests/game_link_test.cpp
   tests/hook_set_test.cpp
   tests/hook_sites_test.cpp
   tests/launcher_test.cpp
@@ -74,7 +76,7 @@ target_link_libraries(remuda-tests PRIVATE remuda_launcher doctest::doctest)
 remuda_options(remuda-tests)
 add_dependencies(remuda-tests dummy_game false_module remuda_game)
 # Each test file is its own test, so that they can run at the same time.
-foreach(suite build_id hook_set hook_sites launcher module script_rules world_start)
+foreach(suite build_id game_link hook_set hook_sites launcher module script_rules world_start)
   add_test(NAME ${suite} COMMAND remuda-tests "--source-file=*${suite}_test.cpp")
 endforeach()
 

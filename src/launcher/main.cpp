@@ -1,4 +1,4 @@
-// remuda-launch.exe [--wait-only] [--stop]
+// remuda-launch.exe [--world] [--wait-only] [--stop]
 #include <windows.h>
 #include <shellapi.h>
 
@@ -28,10 +28,12 @@ int Run(int argc, wchar_t** argv) {
     const std::wstring_view argument = argv[i];
     if (argument == L"--wait-only") {
       options.start_game = nullptr;
+    } else if (argument == L"--world") {
+      options.world = true;
     } else if (argument == L"--stop") {
       stop = true;
     } else {
-      std::cout << "Usage: remuda-launch.exe [--wait-only] [--stop]\n";
+      std::cout << "Usage: remuda-launch.exe [--world] [--wait-only] [--stop]\n";
       return remuda::kUsage;
     }
   }

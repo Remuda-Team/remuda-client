@@ -41,6 +41,7 @@ struct LauncherOptions {
   std::wstring exe_name = L"RDR.exe";
   std::filesystem::path dll;
   std::function<bool()> start_game;  // empty: only wait for the game
+  bool world = false;                // the game starts directly in the open world, without its menus
   std::function<bool(std::string_view)> is_supported = IsSupportedBuild;
   std::chrono::milliseconds game_timeout = std::chrono::minutes(5);
   std::chrono::milliseconds window_timeout = std::chrono::minutes(5);

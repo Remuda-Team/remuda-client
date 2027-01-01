@@ -258,3 +258,30 @@ TEST_CASE("the log says so if somebody removes the save guard") {
 TEST_CASE("the tick line has a fixed form") {
   CHECK(FormatTick({10, 600, 1, 2, 3, true}) == "tick t=10 pre_update=600 send_packet=1 unpack=2 saves=3 intact=1");
 }
+
+TEST_CASE("the module starts in the world only when the launcher asks for it") {
+  static constexpr GameData kData{0x1a00, 0x1a08, 0x1a10, 0x1a18, 0x1a20};
+  FakeGame game;
+  std::uint8_t saves[0x3000]{};
+  const std::uint8_t* pointer = saves;
+  std::memcpy(game.code.Base() + kData.saves, &pointer, sizeof pointer);
+  SUBCASE("asked") {
+    game.config.world = &kData;
+    game.Start();
+    CHECK(game.LogHas("start build=ok sites=ok world=1"));
+    game.code.Call(kPreUpdate);
+    CHECK(saves[0x292c] == 1);
+    CHECK(game.code.Calls(kPreUpdate) == 1);
+    // After the stop, the game does not hear from Remuda again.
+    game.Stop();
+    saves[0x292c] = 0;
+    game.code.Call(kPreUpdate);
+    CHECK(saves[0x292c] == 0);
+  }
+  SUBCASE("not asked") {
+    game.Start();
+    CHECK_FALSE(game.LogHas("world=1"));
+    game.code.Call(kPreUpdate);
+    CHECK(saves[0x292c] == 0);
+  }
+}

@@ -4,9 +4,11 @@
 #include <windows.h>
 
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <thread>
 
+#include "module/module.h"
 #include "temp_dir.h"
 
 using namespace remuda;
@@ -77,6 +79,17 @@ TEST_CASE("the launcher starts the game and loads the module") {
   CHECK(game.Said("Remuda is loaded. The game cannot save until you restart it."));
   CHECK(game.Start() == kLoaded);  // a second start uses the game that runs
   CHECK(starts == 1);
+}
+
+TEST_CASE("the launcher asks for the direct start before the module starts") {
+  Game game;
+  game.options.world = true;
+  const auto id = game.Run();
+  REQUIRE(game.Start() == kLoaded);
+  CHECK_FALSE(WantsWorld(id));  // the launcher does not keep the event
+  std::ifstream file(LogPath(game.options.dll, id), std::ios::binary);
+  const std::string log{std::istreambuf_iterator<char>(file), {}};
+  CHECK(log.find("world=1") != std::string::npos);
 }
 
 TEST_CASE("a second load is found") {

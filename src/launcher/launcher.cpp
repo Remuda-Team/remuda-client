@@ -225,6 +225,8 @@ ExitCode Launch(const LauncherOptions& options, std::ostream& out) {
     case WindowResult::TimedOut: return Say(out, kGameNotStarted, "The game did not open its window. Remuda did not load.");
     case WindowResult::Visible: break;
   }
+  // The module looks for this event while it starts. The event exists until this function ends.
+  const Handle world(options.world ? CreateEventW(nullptr, TRUE, FALSE, WorldEventName(id).c_str()) : nullptr);
   switch (LoadModule(id, options.dll)) {
     case LoadResult::AccessDenied: return AccessDenied(out);
     case LoadResult::ProcessEnded: return GameClosed(out);
