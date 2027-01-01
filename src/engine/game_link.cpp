@@ -86,8 +86,8 @@ void OnShowMessage(NativeContext* context) {
   if (key && _stricmp(key, "out_journal_add") == 0) return;
   g_show_message(context);
 }
-// These two script functions give no answer.
-void OnQuietSaveRequest(NativeContext*) {}
+// For script functions that give no answer: the two quiet saves, and the tips of the story.
+void DoNothing(NativeContext*) {}
 
 class RealGame : public GameActions {
  public:
@@ -119,13 +119,15 @@ bool GameLink::Install(std::uint8_t* image, std::span<const HookSite> sites, con
   g_region_id = 0;
   g_mission_asked = g_town_started = false;
   g_logged = 0;
-  void* unused[3]{};
+  void* unused[5]{};
   const std::array requests{
       HookRequest{At(kStartScript), reinterpret_cast<void*>(&OnStartScript), reinterpret_cast<void**>(&g_start_script)},
       HookRequest{At(kSaveGame), reinterpret_cast<void*>(&OnSaveRequest), &unused[0]},
-      HookRequest{At(kHardSave), reinterpret_cast<void*>(&OnQuietSaveRequest), &unused[1]},
-      HookRequest{At(kSoftSave), reinterpret_cast<void*>(&OnQuietSaveRequest), &unused[2]},
-      HookRequest{At(kShowMessage), reinterpret_cast<void*>(&OnShowMessage), reinterpret_cast<void**>(&g_show_message)}};
+      HookRequest{At(kHardSave), reinterpret_cast<void*>(&DoNothing), &unused[1]},
+      HookRequest{At(kSoftSave), reinterpret_cast<void*>(&DoNothing), &unused[2]},
+      HookRequest{At(kShowMessage), reinterpret_cast<void*>(&OnShowMessage), reinterpret_cast<void**>(&g_show_message)},
+      HookRequest{At(kShowTip), reinterpret_cast<void*>(&DoNothing), &unused[3]},
+      HookRequest{At(kShowTipFormat), reinterpret_cast<void*>(&DoNothing), &unused[4]}};
   auto* hooks = new HookSet;
   if (!hooks->Install(requests)) {
     delete hooks;

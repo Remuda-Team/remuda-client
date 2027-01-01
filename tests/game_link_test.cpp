@@ -128,6 +128,14 @@ TEST_CASE("messages about the story journal do not show, and other messages do")
   CHECK(game.code.Calls(kShowMessage) == 2);
 }
 
+TEST_CASE("tips of the story do not show") {
+  FalseGame game;
+  for (const int site : {static_cast<int>(kShowTip), static_cast<int>(kShowTipFormat)}) {
+    CallNative(game.code.At(site), 5.0f);
+    CHECK(game.code.Calls(site) == 0);
+  }
+}
+
 TEST_CASE("after the link stops, the game starts all scripts") {
   FalseGame game;
   GameLink::Remove();
