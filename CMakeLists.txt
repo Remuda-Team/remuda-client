@@ -93,3 +93,9 @@ endforeach()
 
 add_test(NAME no-game-files
   COMMAND ${CMAKE_COMMAND} -DREPO=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/tests/no_game_files.cmake)
+
+# The rules of the launcher window are JavaScript. They need Node.js, but the build does not.
+find_program(NODE node)
+if(NODE)
+  add_test(NAME launcher-window COMMAND ${NODE} --test ${CMAKE_SOURCE_DIR}/launcher/tests/launch.test.mjs)
+endif()

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://raw.githubusercontent.com/neutralinojs/neutralinojs/main/schemas/neutralino.config.schema.json",
+  "applicationId": "com.remuda.launcher",
+  "version": "0.1.0",
+  "defaultMode": "window",
+  "documentRoot": "/resources/",
+  "url": "/",
+  "port": 0,
+  "enableServer": true,
+  "enableNativeAPI": true,
+  "tokenSecurity": "one-time",
+  "exportAuthInfo": false,
+  "logging": { "enabled": true, "writeToLogFile": false },
+  "nativeAllowList": ["app.exit", "os.spawnProcess", "storage.getData", "storage.setData"],
+  "modes": {
+    "window": {
+      "title": "Remuda",
+      "width": 960,
+      "height": 600,
+      "minWidth": 480,
+      "minHeight": 420,
+      "center": true,
+      "enableInspector": false,
+      "exitProcessOnClose": true
+    }
+  },
+  "cli": { "binaryName": "remuda", "resourcesPath": "/resources/", "clientLibrary": "/resources/neutralino.js", "binaryVersion": "6.11.0" }
+}

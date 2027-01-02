@@ -1,0 +1,40 @@
+:root {
+  color-scheme: dark;
+  --ground: #17130f;
+  --field: #241d17;
+  --line: #4a3c2f;
+  --text: #f3e9dc;
+  --quiet: #b8a792;
+  --mark: #d9542b;
+  --on-mark: #1a0d06;
+  font: 16px/1.5 "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; background: var(--ground); color: var(--text); }
+.view { min-height: 100vh; display: flex; flex-direction: column; justify-content: center; gap: 1.5rem; padding: 2rem clamp(1.5rem, 8vw, 7rem); max-width: 60rem; }
+h1 { margin: 0; font: 700 clamp(2.25rem, 6vw, 4rem)/1.05 Rockwell, "Roboto Slab", Georgia, serif; overflow-wrap: anywhere; }
+#server { font-size: clamp(1.4rem, 3.6vw, 2.25rem); }
+h2 { margin: 0 0 .5rem; font-size: 1rem; font-weight: 600; color: var(--quiet); }
+label { display: block; margin-bottom: .5rem; }
+p { margin: 0; }
+.row { display: flex; gap: .5rem; max-width: 34rem; }
+input { flex: 1; min-width: 0; padding: .7rem .9rem; font: inherit; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 6px; }
+input::placeholder { color: var(--quiet); }
+button { padding: .7rem 1.3rem; font: inherit; font-weight: 600; color: var(--on-mark); background: var(--mark); border: 0; border-radius: 6px; cursor: pointer; }
+button:hover { background: #e8663d; }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+#error, #reason { min-height: 1.5rem; margin-top: .5rem; color: #ffb199; }
+ul { list-style: none; margin: 0; padding: 0; max-width: 34rem; }
+#servers button { width: 100%; text-align: left; font-weight: 400; color: var(--text); background: none; border-radius: 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#servers button:hover { background: var(--field); }
+.to { color: var(--quiet); }
+#steps { display: flex; gap: .35rem; list-style: none; margin: 0; padding: 0; }
+#steps li { flex: 1; height: 6px; border-radius: 3px; background: var(--line); }
+#steps li.done { background: var(--mark); }
+#steps li.now { background: var(--mark); animation: pulse 1.4s ease-in-out infinite; }
+#steps.failed li.now { background: #ffb199; animation: none; }
+#stage { font-size: 1.25rem; }
+#back { align-self: flex-start; }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { #steps li.now { animation: none; } }
