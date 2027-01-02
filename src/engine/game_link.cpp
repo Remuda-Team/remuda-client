@@ -1,5 +1,7 @@
 #include "engine/game_link.h"
 
+#include <windows.h>
+
 #include <array>
 #include <cstring>
 #include <format>
@@ -63,6 +65,13 @@ void OnFirstMission() {
   g_region_id = StartTownScript(kRegion, 5);
   StartTownScript(kTown, 15);
   StartTownScript(kPeople, 15);
+}
+
+// The game can load more slowly while its window is not in front.
+bool InFront() {
+  DWORD process = 0;
+  GetWindowThreadProcessId(GetForegroundWindow(), &process);
+  return process == GetCurrentProcessId();
 }
 
 std::uint32_t* OnStartScript(std::uint32_t* id, const char* name, const void* arguments, std::uint32_t bytes) {
@@ -167,7 +176,7 @@ void GameLink::OnFrame(std::chrono::milliseconds now) {
   g_mission_asked = false;
   g_report(after == WorldStart::Step::Failed
                ? std::format("world failed in={} state={} t={}", Name(g_start.FailedIn()), view.state, now.count())
-               : std::format("world step={} t={}", Name(after), now.count()));
+               : std::format("world step={} t={} front={}", Name(after), now.count(), InFront() ? 1 : 0));
 }
 
 bool GameLink::WorldReady() { return g_hooks && g_start.Current() == WorldStart::Step::Done && Read<std::int32_t>(g_image + g_data.state) != kLoading; }

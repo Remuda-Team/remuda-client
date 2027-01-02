@@ -39,7 +39,7 @@ add_library(remuda_engine STATIC
   src/session/session_link.cpp
   src/session/session_start.cpp)
 target_include_directories(remuda_engine PUBLIC src)
-target_link_libraries(remuda_engine PUBLIC minhook bcrypt)
+target_link_libraries(remuda_engine PUBLIC minhook bcrypt user32)
 remuda_options(remuda_engine)
 
 add_library(remuda_game SHARED src/module/dllmain.cpp)
