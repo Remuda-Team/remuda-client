@@ -136,6 +136,46 @@ TEST_CASE("tips of the story do not show") {
   }
 }
 
+TEST_CASE("after a death, the town starts again with the world") {
+  FalseGame game;
+  const auto ask = [&] { return game.Ask("$/content/frontier/missions/intro01/intro01"); };
+  // A player with the id 7: mov rax, [rcx]; mov dword [rax], 7; ret
+  const std::uint8_t player[] = {0x48, 0x8B, 0x01, 0xC7, 0x00, 7, 0, 0, 0, 0xC3};
+  std::memcpy(game.code.At(kGetPlayer), player, sizeof player);
+  FlushInstructionCache(GetCurrentProcess(), game.code.At(kGetPlayer), sizeof player);
+  game.State(3);
+  game.title[0x34] = 0;
+  GameLink::OnFrame(1s);
+  ask();
+  GameLink::OnFrame(2s);
+  GameLink::KillPlayer();  // too early
+  CHECK(game.code.Calls(kKillActor) == 0);
+  GameLink::OnFrame(3s);
+  CHECK(game.code.Calls(kTeleport) == 1);
+  CHECK_FALSE(GameLink::WorldReady());
+  GameLink::OnFrame(6s);
+  REQUIRE(GameLink::WorldReady());
+  CHECK(game.code.Calls(kFadeIn) == 1);
+  ask();
+  CHECK(game.code.Calls(kStartScript) == 3);  // the town still runs
+  GameLink::KillPlayer();
+  CHECK(game.code.Calls(kKillActor) == 1);
+
+  game.State(5);
+  GameLink::OnFrame(7s);
+  CHECK_FALSE(GameLink::WorldReady());
+  GameLink::OnFrame(7100ms);
+  ask();
+  ask();
+  CHECK(game.code.Calls(kStartScript) == 6);
+  GameLink::OnFrame(7200ms);
+  ask();
+  CHECK(game.code.Calls(kStartScript) == 6);  // one time for each load
+  game.State(3);
+  GameLink::OnFrame(8s);
+  CHECK(GameLink::WorldReady());
+}
+
 TEST_CASE("after the link stops, the game starts all scripts") {
   FalseGame game;
   GameLink::Remove();

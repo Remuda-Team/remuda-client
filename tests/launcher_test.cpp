@@ -83,10 +83,10 @@ TEST_CASE("the launcher starts the game and loads the module") {
 
 TEST_CASE("the launcher asks for the direct start before the module starts") {
   Game game;
-  game.options.world = true;
+  game.options.start.world = true;
   const auto id = game.Run();
   REQUIRE(game.Start() == kLoaded);
-  CHECK_FALSE(WantsWorld(id));  // the launcher does not keep the event
+  CHECK_FALSE(ReadStartOptions(id).world);  // the launcher does not keep the options
   std::ifstream file(LogPath(game.options.dll, id), std::ios::binary);
   const std::string log{std::istreambuf_iterator<char>(file), {}};
   CHECK(log.find("world=1") != std::string::npos);

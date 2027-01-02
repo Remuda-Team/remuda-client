@@ -285,3 +285,30 @@ TEST_CASE("the module starts in the world only when the launcher asks for it") {
     CHECK(saves[0x292c] == 0);
   }
 }
+
+TEST_CASE("the module answers a session only when the launcher asks for one") {
+  static constexpr GameData kWorld{0x1a00, 0x1a08, 0x1a10, 0x1a18, 0x1a20};
+  static constexpr SessionData kSession{0x1a00, 0x1a28, 0x1a30, 0x1a38, 0x1a40, 0x1a48};
+  FakeGame game;
+  game.config.world = &kWorld;
+  game.config.session = &kSession;
+  // The state "loading", and a multiplayer manager that is on.
+  const std::int32_t loading = 5;
+  std::uint8_t manager[0x1700]{};
+  manager[0x1634] = 1;
+  const std::uint8_t* pointer = manager;
+  std::memcpy(game.code.Base() + kSession.state, &loading, sizeof loading);
+  std::memcpy(game.code.Base() + kSession.multiplayer, &pointer, sizeof pointer);
+  game.Start();
+  CHECK(game.LogHas("world=1 session=1"));
+  game.code.Call(kPreUpdate);
+  CHECK(manager[0x1634] == 0);
+  // No session of ours: the request goes to the game.
+  std::uint64_t request[16]{};
+  reinterpret_cast<std::uint64_t (*)(void*, void*)>(game.code.At(kDoCmd))(manager, request);
+  CHECK(game.code.Calls(kDoCmd) == 1);
+  const std::int32_t playing = 3;
+  std::memcpy(game.code.Base() + kSession.state, &playing, sizeof playing);
+  game.Stop();
+  CHECK(manager[0x1634] == 1);
+}

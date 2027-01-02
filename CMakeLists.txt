@@ -33,8 +33,10 @@ add_library(remuda_engine STATIC
   src/engine/world_start.cpp
   src/module/module.cpp
   src/module/module_state.cpp
+  src/module/start_options.cpp
   src/session/loading_guard.cpp
   src/session/session_bridge.cpp
+  src/session/session_link.cpp
   src/session/session_start.cpp)
 target_include_directories(remuda_engine PUBLIC src)
 target_link_libraries(remuda_engine PUBLIC minhook bcrypt)

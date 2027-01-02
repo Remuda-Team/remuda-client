@@ -10,6 +10,7 @@
 
 #include "engine/game_link.h"
 #include "engine/hook_sites.h"
+#include "session/game_memory.h"
 
 namespace remuda {
 
@@ -23,6 +24,8 @@ struct ModuleConfig {
   std::chrono::milliseconds tick{10'000};        // between two tick lines
   std::chrono::milliseconds guard_check{1'000};  // between two checks of the hooks
   const GameData* world = nullptr;               // set: start directly in the open world
+  const SessionData* session = nullptr;          // set: host a session in that world
+  bool test_kill = false;                        // for tests: an event kills the player
 };
 
 enum class ModuleResult { Refused, Stopped, HookChanged };
@@ -36,9 +39,7 @@ std::string FormatTick(const TickInfo& tick);
 
 std::wstring ReadyEventName(std::uint32_t process_id);
 std::wstring StopEventName(std::uint32_t process_id);
-// The launcher makes this event before it loads the module, if the game must start directly in the world.
-std::wstring WorldEventName(std::uint32_t process_id);
-bool WantsWorld(std::uint32_t process_id);
+std::wstring KillEventName(std::uint32_t process_id);  // for tests
 // The log of a module, next to the DLL: logs\game-<pid>.log
 std::filesystem::path LogPath(const std::filesystem::path& dll, std::uint32_t process_id);
 

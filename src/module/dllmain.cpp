@@ -5,6 +5,7 @@
 
 #include "engine/build_id.h"
 #include "module/module.h"
+#include "module/start_options.h"
 
 namespace {
 std::filesystem::path PathOf(HMODULE module) {
@@ -27,7 +28,10 @@ DWORD WINAPI Work(void* self) {
   config.supported_build = remuda::IsSupportedBuild(remuda::Sha256File(PathOf(nullptr)).value_or(""));
   config.process_id = GetCurrentProcessId();
   config.log = remuda::LogPath(PathOf(static_cast<HMODULE>(self)), config.process_id);
-  if (remuda::WantsWorld(config.process_id)) config.world = &remuda::RealGameData();
+  const remuda::StartOptions options = remuda::ReadStartOptions(config.process_id);
+  if (options.world) config.world = &remuda::RealGameData();
+  if (options.session) config.session = &remuda::kRealSessionData;
+  config.test_kill = options.test_kill;
   remuda::RunModule(config);
   remuda::WatchSaveGuard(config, [] {
     MessageBoxW(nullptr, L"Remuda cannot protect your saves any more.\n\nClose the game now. Do not save.", L"Remuda",

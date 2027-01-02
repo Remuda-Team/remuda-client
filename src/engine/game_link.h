@@ -34,6 +34,10 @@ class GameLink {
 
   // Call it on the thread of the game, one time in each frame.
   static void OnFrame(std::chrono::milliseconds now);
+  // True after the world shows, until the game loads it again.
+  static bool WorldReady();
+  // For tests. Call it on the thread of the game.
+  static void KillPlayer();
 };
 
 }  // namespace remuda

@@ -8,6 +8,7 @@
 
 #include "fake_code.h"
 #include "module/module.h"
+#include "module/start_options.h"
 
 namespace {
 DWORD WINAPI Work(void* self) {
@@ -31,7 +32,7 @@ DWORD WINAPI Work(void* self) {
   static constexpr remuda::GameData data{0x1a00, 0x1a08, 0x1a10, 0x1a18, 0x1a20};
   // One check in an hour: the stop command must see the lost guard by itself.
   remuda::RunModule({code.Base(), FakeCode::Size(), sites, true, id, remuda::LogPath(path, id), std::chrono::hours(1), std::chrono::hours(1),
-                     remuda::WantsWorld(id) ? &data : nullptr});
+                     remuda::ReadStartOptions(id).world ? &data : nullptr});
   return 0;
 }
 }  // namespace

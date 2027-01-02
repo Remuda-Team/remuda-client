@@ -13,7 +13,7 @@ namespace remuda {
 namespace {
 constexpr GameData kRealData{.state = 0x22d9bd0, .title = 0x2ac50d0, .menu = 0x2aac8b8, .saves = 0x2c456e8, .hud = 0x2c456c8};
 constexpr std::size_t kTitleDrawn = 0x34, kMenuDrawn = 0x3c0, kSavesOff = 0x292c;
-constexpr int kPlaying = 3;
+constexpr int kPlaying = 3, kLoading = 5;
 constexpr int kLoggedScripts = 300;
 
 constexpr const char* kRegion = "$/content/frontier/cholla_springs/chollasprings";
@@ -35,6 +35,7 @@ Native g_show_message = nullptr;
 std::uint32_t g_region_id = 0;
 bool g_mission_asked = false;
 bool g_town_started = false;
+bool g_world_loading = false;  // after the start: the game loads the world again
 int g_logged = 0;
 
 void* At(SiteIndex site) { return g_image + g_sites[site].rva; }
@@ -57,7 +58,9 @@ std::uint32_t StartTownScript(const char* name, std::uint64_t argument) {
 // So the town starts inside the request for the first mission.
 void OnFirstMission() {
   g_mission_asked = true;
-  if (g_town_started || g_start.Current() != WorldStart::Step::WaitMission) return;
+  // After a death the game loads the world again, and its town scripts are gone. Then they start again.
+  const WorldStart::Step step = g_start.Current();
+  if (g_town_started || (step != WorldStart::Step::WaitMission && step != WorldStart::Step::Done)) return;
   g_town_started = true;
   g_region_id = StartTownScript(kRegion, 5);
   StartTownScript(kTown, 15);
@@ -117,7 +120,7 @@ bool GameLink::Install(std::uint8_t* image, std::span<const HookSite> sites, con
   g_report = std::move(report);
   g_start = {};
   g_region_id = 0;
-  g_mission_asked = g_town_started = false;
+  g_mission_asked = g_town_started = g_world_loading = false;
   g_logged = 0;
   void* unused[5]{};
   const std::array requests{
@@ -149,7 +152,16 @@ void GameLink::Remove() {
 void GameLink::OnFrame(std::chrono::milliseconds now) {
   if (std::uint8_t* saves = Object(g_data.saves)) saves[kSavesOff] = 1;
   const WorldStart::Step before = g_start.Current();
-  if (before == WorldStart::Step::Done || before == WorldStart::Step::Failed) return;
+  if (before == WorldStart::Step::Done) {
+    const bool loading = Read<std::int32_t>(g_image + g_data.state) == kLoading;
+    if (loading && !g_world_loading) {
+      g_town_started = false;
+      g_report(std::format("world loads again t={}", now.count()));
+    }
+    g_world_loading = loading;
+    return;
+  }
+  if (before == WorldStart::Step::Failed) return;
 
   const std::uint8_t* title = Object(g_data.title);
   const std::uint8_t* menu = Object(g_data.menu);
@@ -166,6 +178,13 @@ void GameLink::OnFrame(std::chrono::milliseconds now) {
   g_report(after == WorldStart::Step::Failed
                ? std::format("world failed in={} state={} t={}", Name(g_start.FailedIn()), view.state, now.count())
                : std::format("world step={} t={}", Name(after), now.count()));
+}
+
+bool GameLink::WorldReady() { return g_hooks && g_start.Current() == WorldStart::Step::Done && !g_world_loading; }
+
+void GameLink::KillPlayer() {
+  if (!WorldReady()) return;
+  if (const std::uint32_t player = RealGame::Player()) CallNative(At(kKillActor), player);
 }
 
 }  // namespace remuda
