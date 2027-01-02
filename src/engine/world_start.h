@@ -8,7 +8,7 @@ namespace remuda {
 struct GameView {
   int state = 0;               // 3 playing, 4 paused, 5 loading, 6 quitting
   bool title_drawn = false;    // the title or its menu is on the screen
-  bool mission_asked = false;  // the game asked for its first mission
+  bool mission_asked = false;  // the game asked for its first mission since the last step
   bool has_player = false;
 };
 
@@ -22,7 +22,7 @@ class GameActions {
   virtual void ShowWorld() = 0;
 };
 
-// Brings the game from its title to the open world, without its menus. It does each step one time.
+// Brings the game from its title to the open world, without its menus. It does each step one time for each load of the world.
 class WorldStart {
  public:
   enum class Step { WaitTitle, WaitMission, WaitPlayer, WaitPlace, Done, Failed };

@@ -34,8 +34,6 @@ StartScript g_start_script = nullptr;
 Native g_show_message = nullptr;
 std::uint32_t g_region_id = 0;
 bool g_mission_asked = false;
-bool g_town_started = false;
-bool g_world_loading = false;  // after the start: the game loads the world again
 int g_logged = 0;
 
 void* At(SiteIndex site) { return g_image + g_sites[site].rva; }
@@ -56,12 +54,12 @@ std::uint32_t StartTownScript(const char* name, std::uint64_t argument) {
 
 // The game can start a script only while another script runs: it reads the current script, which is empty in a frame.
 // So the town starts inside the request for the first mission.
+// After a death the game loads the world again and asks again, because the town scripts are gone.
 void OnFirstMission() {
-  g_mission_asked = true;
-  // After a death the game loads the world again, and its town scripts are gone. Then they start again.
   const WorldStart::Step step = g_start.Current();
-  if (g_town_started || (step != WorldStart::Step::WaitMission && step != WorldStart::Step::Done)) return;
-  g_town_started = true;
+  const bool again = step == WorldStart::Step::Done && Read<std::int32_t>(g_image + g_data.state) == kLoading;
+  if (g_mission_asked || (step != WorldStart::Step::WaitMission && !again)) return;
+  g_mission_asked = true;
   g_region_id = StartTownScript(kRegion, 5);
   StartTownScript(kTown, 15);
   StartTownScript(kPeople, 15);
@@ -120,7 +118,7 @@ bool GameLink::Install(std::uint8_t* image, std::span<const HookSite> sites, con
   g_report = std::move(report);
   g_start = {};
   g_region_id = 0;
-  g_mission_asked = g_town_started = g_world_loading = false;
+  g_mission_asked = false;
   g_logged = 0;
   void* unused[5]{};
   const std::array requests{
@@ -152,15 +150,6 @@ void GameLink::Remove() {
 void GameLink::OnFrame(std::chrono::milliseconds now) {
   if (std::uint8_t* saves = Object(g_data.saves)) saves[kSavesOff] = 1;
   const WorldStart::Step before = g_start.Current();
-  if (before == WorldStart::Step::Done) {
-    const bool loading = Read<std::int32_t>(g_image + g_data.state) == kLoading;
-    if (loading && !g_world_loading) {
-      g_town_started = false;
-      g_report(std::format("world loads again t={}", now.count()));
-    }
-    g_world_loading = loading;
-    return;
-  }
   if (before == WorldStart::Step::Failed) return;
 
   const std::uint8_t* title = Object(g_data.title);
@@ -175,12 +164,13 @@ void GameLink::OnFrame(std::chrono::milliseconds now) {
 
   const WorldStart::Step after = g_start.OnFrame(view, g_game, now);
   if (after == before) return;
+  g_mission_asked = false;
   g_report(after == WorldStart::Step::Failed
                ? std::format("world failed in={} state={} t={}", Name(g_start.FailedIn()), view.state, now.count())
                : std::format("world step={} t={}", Name(after), now.count()));
 }
 
-bool GameLink::WorldReady() { return g_hooks && g_start.Current() == WorldStart::Step::Done && !g_world_loading; }
+bool GameLink::WorldReady() { return g_hooks && g_start.Current() == WorldStart::Step::Done && Read<std::int32_t>(g_image + g_data.state) != kLoading; }
 
 void GameLink::KillPlayer() {
   if (!WorldReady()) return;

@@ -50,8 +50,22 @@ TEST_CASE("a completed start does nothing more") {
   start.OnFrame(kInWorld, game, 1s + WorldStart::kSettle);
   REQUIRE(start.Current() == Step::Done);
   const std::string calls = game.calls;
-  for (const GameView& view : {kTitle, kAsked, kInWorld, kLoading}) CHECK(start.OnFrame(view, game, 200s) == Step::Done);
+  for (const GameView& view : {kTitle, kLoading, GameView{.state = 4, .has_player = true}}) CHECK(start.OnFrame(view, game, 200s) == Step::Done);
   CHECK(game.calls == calls);
+}
+
+TEST_CASE("when the game loads the world again, the player gets a place and the world shows again") {
+  FalseGame game;
+  WorldStart start;
+  for (const GameView& view : {kTitle, kAsked, kInWorld}) start.OnFrame(view, game, 1s);
+  start.OnFrame(kInWorld, game, 1s + WorldStart::kSettle);
+  REQUIRE(start.Current() == Step::Done);
+  game.calls.clear();
+  CHECK(start.OnFrame(kAsked, game, 100s) == Step::WaitPlayer);
+  CHECK(start.OnFrame(kInWorld, game, 101s) == Step::WaitPlace);
+  CHECK(start.OnFrame(kInWorld, game, 102s) == Step::WaitPlace);  // the settle time counts again
+  CHECK(start.OnFrame(kInWorld, game, 104s) == Step::Done);
+  CHECK(game.calls == "place show ");
 }
 
 TEST_CASE("the start does not begin while the title is on the screen") {

@@ -162,18 +162,21 @@ TEST_CASE("after a death, the town starts again with the world") {
   CHECK(game.code.Calls(kKillActor) == 1);
 
   game.State(5);
-  GameLink::OnFrame(7s);
   CHECK_FALSE(GameLink::WorldReady());
-  GameLink::OnFrame(7100ms);
+  GameLink::OnFrame(7s);
   ask();
-  ask();
-  CHECK(game.code.Calls(kStartScript) == 6);
-  GameLink::OnFrame(7200ms);
   ask();
   CHECK(game.code.Calls(kStartScript) == 6);  // one time for each load
+  GameLink::OnFrame(7100ms);
   game.State(3);
+  CHECK_FALSE(GameLink::WorldReady());
   GameLink::OnFrame(8s);
+  CHECK(game.code.Calls(kTeleport) == 2);
+  GameLink::OnFrame(11s);
+  CHECK(game.code.Calls(kFadeIn) == 2);
   CHECK(GameLink::WorldReady());
+  ask();
+  CHECK(game.code.Calls(kStartScript) == 6);
 }
 
 TEST_CASE("after the link stops, the game starts all scripts") {

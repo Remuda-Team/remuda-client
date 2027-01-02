@@ -11,7 +11,12 @@ void WorldStart::Go(Step step, Duration now) {
 }
 
 WorldStart::Step WorldStart::OnFrame(const GameView& view, GameActions& game, Duration now) {
-  if (step_ == Step::Done || step_ == Step::Failed) return step_;
+  if (step_ == Step::Failed) return step_;
+  if (step_ == Step::Done) {
+    // The game loads the world again, for example after a death. A new world asks for the first mission again.
+    if (view.mission_asked) Go(Step::WaitPlayer, now);
+    return step_;
+  }
   if (!started_) {
     started_ = true;
     entered_ = now;
@@ -38,6 +43,7 @@ WorldStart::Step WorldStart::OnFrame(const GameView& view, GameActions& game, Du
     case Step::WaitPlayer:
       if (view.state != kPlaying || !view.has_player) break;
       game.PlacePlayer();
+      place_loaded_ = false;
       Go(Step::WaitPlace, now);
       break;
     case Step::WaitPlace:
