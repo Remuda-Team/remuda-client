@@ -312,3 +312,18 @@ TEST_CASE("the module answers a session only when the launcher asks for one") {
   game.Stop();
   CHECK(manager[0x1634] == 1);
 }
+
+TEST_CASE("the stage follows the world and then the session, and stays at the end") {
+  using Step = WorldStart::Step;
+  using Progress = SessionLink::Progress;
+  const auto next = [](Step world, Progress session, bool with = true) { return NextStage(StartStage::None, world, with, session); };
+  CHECK((next(Step::WaitTitle, Progress::Waiting) == StartStage::Intro));
+  for (const Step step : {Step::WaitMission, Step::WaitPlayer, Step::WaitPlace}) CHECK((next(step, Progress::Waiting) == StartStage::World));
+  CHECK((next(Step::Done, Progress::Waiting) == StartStage::Session));
+  CHECK((next(Step::Done, Progress::Ready) == StartStage::InWorld));
+  CHECK((next(Step::Done, Progress::Waiting, false) == StartStage::InWorld));
+  CHECK((next(Step::Done, Progress::Failed) == StartStage::Failed));
+  CHECK((next(Step::Failed, Progress::Waiting) == StartStage::Failed));
+  // A later load, for example after a death, does not start the loading screen again.
+  CHECK((NextStage(StartStage::InWorld, Step::WaitPlayer, true, Progress::Ready) == StartStage::InWorld));
+}

@@ -32,6 +32,7 @@ class SessionStart {
       : image_(image), data_(data), calls_(std::move(calls)), report_(std::move(report)) {}
   // In each frame after the world shows, on the thread of the game.
   Step OnFrame(Duration now);
+  Step Current() const { return step_; }
 
  private:
   const std::uint8_t* image_;

@@ -123,6 +123,15 @@ void SessionLink::BeforeUpdate(std::chrono::milliseconds now, bool world_ready) 
   ReportState(*parts);
 }
 
+SessionLink::Progress SessionLink::Current() {
+  Parts* parts = g_parts;
+  if (!parts) return Progress::Failed;
+  if (parts->members >= 1) return Progress::Ready;
+  const SessionStart::Step step = parts->start.Current();
+  const bool gone = step == SessionStart::Step::Asked && !parts->bridge.Session();
+  return step == SessionStart::Step::Failed || gone ? Progress::Failed : Progress::Waiting;
+}
+
 void SessionLink::AfterUpdate() {
   if (Parts* parts = g_parts) parts->loading.AfterUpdate();
 }

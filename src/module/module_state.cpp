@@ -20,7 +20,7 @@ ModuleReport ReadModuleState(std::uint32_t process_id) {
   if (!mapping) return {};
   ModuleReport report;
   if (const auto* state = static_cast<const ModuleState*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(ModuleState)))) {
-    report = {true, state->status.load(), state->saves_guarded.load() == 1};
+    report = {true, state->status.load(), state->saves_guarded.load() == 1, state->stage.load()};
     UnmapViewOfFile(state);
   }
   CloseHandle(mapping);

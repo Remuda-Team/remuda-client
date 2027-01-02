@@ -36,17 +36,25 @@ enum ExitCode : int {
   kNotLoaded = 7,
   kGameNotStarted = 8,
   kNothingToStop = 9,
+  kStartFailed = 10,
 };
+
+// The steps that the player sees on the loading screen.
+enum class LaunchStage { Game, Module, Intro, World, Session, InWorld };
+const char* Name(LaunchStage stage);
 
 struct LauncherOptions {
   std::wstring exe_name = L"RDR.exe";
   std::filesystem::path dll;
   std::function<bool()> start_game;  // empty: only wait for the game
   StartOptions start;                // what the module does in the game
+  // Set: Launch calls it for each new stage, and returns only when the player is in the world or the start failed.
+  std::function<void(LaunchStage)> on_stage;
   std::function<bool(std::string_view)> is_supported = IsSupportedBuild;
   std::chrono::milliseconds game_timeout = std::chrono::minutes(5);
   std::chrono::milliseconds window_timeout = std::chrono::minutes(5);
   std::chrono::milliseconds ready_timeout = std::chrono::seconds(30);
+  std::chrono::milliseconds world_timeout = std::chrono::minutes(3);
 };
 
 // Starts or finds the game, checks it and loads the module. Writes one message for the player.

@@ -117,7 +117,40 @@ ExitCode ReportModule(HANDLE process, std::uint32_t process_id, const LauncherOp
   if (report.saves_guarded) out << kCannotSave;
   return kNotLoaded;
 }
+
+// Follows the start until the player is in the world.
+ExitCode FollowStart(HANDLE process, std::uint32_t process_id, const LauncherOptions& options, std::ostream& out) {
+  const auto end = Clock::now() + options.world_timeout;
+  for (StartStage last = StartStage::None; Clock::now() < end; std::this_thread::sleep_for(kPoll)) {
+    if (HasEnded(process)) return Say(out, kGameClosed, "The game closed.");
+    const ModuleReport report = ReadModuleState(process_id);
+    if (report.status != ModuleStatus::Running) return Say(out, kStartFailed, "Remuda stopped in the game.");
+    if (report.stage == last) continue;
+    last = report.stage;
+    switch (report.stage) {
+      case StartStage::None: break;
+      case StartStage::Intro: options.on_stage(LaunchStage::Intro); break;
+      case StartStage::World: options.on_stage(LaunchStage::World); break;
+      case StartStage::Session: options.on_stage(LaunchStage::Session); break;
+      case StartStage::InWorld: options.on_stage(LaunchStage::InWorld); return kLoaded;
+      case StartStage::Failed: return Say(out, kStartFailed, "The world did not start. Close the game and try again.");
+    }
+  }
+  return Say(out, kStartFailed, "The world took too long to start. Close the game and try again.");
+}
 }  // namespace
+
+const char* Name(LaunchStage stage) {
+  switch (stage) {
+    case LaunchStage::Game: return "game";
+    case LaunchStage::Module: return "module";
+    case LaunchStage::Intro: return "intro";
+    case LaunchStage::World: return "world";
+    case LaunchStage::Session: return "session";
+    case LaunchStage::InWorld: return "in_world";
+  }
+  return "unknown";
+}
 
 std::vector<std::uint32_t> FindProcesses(std::wstring_view exe_name) {
   std::vector<std::uint32_t> ids;
@@ -195,6 +228,10 @@ LoadResult LoadModule(std::uint32_t process_id, const std::filesystem::path& dll
 }
 
 ExitCode Launch(const LauncherOptions& options, std::ostream& out) {
+  const auto stage = [&](LaunchStage next) {
+    if (options.on_stage) options.on_stage(next);
+  };
+  stage(LaunchStage::Game);
   auto ids = FindProcesses(options.exe_name);
   if (ids.empty()) {
     if (options.start_game && !options.start_game()) return Say(out, kGameNotStarted, "The game did not start.");
@@ -225,6 +262,7 @@ ExitCode Launch(const LauncherOptions& options, std::ostream& out) {
     case WindowResult::TimedOut: return Say(out, kGameNotStarted, "The game did not open its window. Remuda did not load.");
     case WindowResult::Visible: break;
   }
+  stage(LaunchStage::Module);
   // The module reads the options while it starts. They exist until this function ends.
   const StartOptionsWriter start(id, options.start);
   if (!start.Ok()) return Say(out, kNotLoaded, "Remuda could not load. Windows refused shared memory.");
@@ -236,7 +274,9 @@ ExitCode Launch(const LauncherOptions& options, std::ostream& out) {
     case LoadResult::Loaded:
     case LoadResult::AlreadyLoaded: break;
   }
-  return ReportModule(process.get(), id, options, out);
+  const ExitCode loaded = ReportModule(process.get(), id, options, out);
+  const bool follow = loaded == kLoaded && options.on_stage && options.start.world;
+  return follow ? FollowStart(process.get(), id, options, out) : loaded;
 }
 
 ExitCode StopModule(const LauncherOptions& options, std::ostream& out) {

@@ -22,6 +22,8 @@ std::atomic<std::uint64_t> g_pre_update{0}, g_send_packet{0}, g_unpack{0};
 std::atomic<bool> g_world{false};
 std::chrono::steady_clock::time_point g_begin;
 HANDLE g_kill = nullptr;
+bool g_with_session = false;
+std::atomic<ModuleState*> g_state{nullptr};
 
 std::uint64_t (*g_original_pre_update)(void*) = nullptr;
 std::uint64_t (*g_original_send_packet)(void*, void*, void*, std::int32_t) = nullptr;
@@ -36,6 +38,10 @@ std::uint64_t PreUpdate(void* self) {
   SessionLink::BeforeUpdate(now, GameLink::WorldReady());
   const std::uint64_t result = g_original_pre_update(self);
   SessionLink::AfterUpdate();
+  if (ModuleState* state = g_state) {
+    const auto session = g_with_session ? SessionLink::Current() : SessionLink::Progress::Ready;
+    state->stage = NextStage(state->stage, GameLink::Step(), g_with_session, session);
+  }
   return result;
 }
 std::uint64_t SendPacket(void* self, void* address, void* packet, std::int32_t extra) {
@@ -100,6 +106,7 @@ ModuleStatus StartHooks(const ModuleConfig& config, const std::shared_ptr<Log>& 
   log->Line(std::format("start build=ok sites=ok{}{}", config.world ? " world=1" : "", config.world && config.session ? " session=1" : ""));
   // For the tests of the direct start. The log stays on this computer.
   if (config.world) CrashLog::Install(config.image, config.image_size, [log](std::string_view text) { log->Line(text); });
+  g_with_session = config.session != nullptr;
   g_world = config.world != nullptr;
   return ModuleStatus::Running;
 }
@@ -113,6 +120,18 @@ std::string FormatTick(const TickInfo& tick) {
 std::wstring ReadyEventName(std::uint32_t process_id) { return std::format(L"Local\\RemudaReady-{}", process_id); }
 std::wstring StopEventName(std::uint32_t process_id) { return std::format(L"Local\\RemudaStop-{}", process_id); }
 
+StartStage NextStage(StartStage now, WorldStart::Step world, bool with_session, SessionLink::Progress session) {
+  if (now == StartStage::InWorld || now == StartStage::Failed) return now;
+  switch (world) {
+    case WorldStart::Step::WaitTitle: return StartStage::Intro;
+    case WorldStart::Step::Failed: return StartStage::Failed;
+    case WorldStart::Step::Done: break;
+    default: return StartStage::World;
+  }
+  if (!with_session || session == SessionLink::Progress::Ready) return StartStage::InWorld;
+  return session == SessionLink::Progress::Failed ? StartStage::Failed : StartStage::Session;
+}
+
 std::wstring KillEventName(std::uint32_t process_id) { return std::format(L"Local\\RemudaKill-{}", process_id); }
 
 std::filesystem::path LogPath(const std::filesystem::path& dll, std::uint32_t process_id) {
@@ -123,6 +142,8 @@ ModuleResult RunModule(const ModuleConfig& config) {
   // Never closed: a later launcher must see that the start is complete.
   const HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, ReadyEventName(config.process_id).c_str());
   ModuleState* state = CreateModuleState(config.process_id);
+  if (state) state->stage = StartStage::None;
+  g_state = state;
   const Event stop(StopEventName(config.process_id));
   const auto log = std::make_shared<Log>(config.log);
 

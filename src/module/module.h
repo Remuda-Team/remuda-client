@@ -10,7 +10,10 @@
 
 #include "engine/game_link.h"
 #include "engine/hook_sites.h"
+#include "engine/world_start.h"
+#include "module/module_state.h"
 #include "session/game_memory.h"
+#include "session/session_link.h"
 
 namespace remuda {
 
@@ -39,6 +42,9 @@ std::string FormatTick(const TickInfo& tick);
 
 std::wstring ReadyEventName(std::uint32_t process_id);
 std::wstring StopEventName(std::uint32_t process_id);
+// The stage for the loading screen. After the player is in the world, it stays there.
+StartStage NextStage(StartStage now, WorldStart::Step world, bool with_session, SessionLink::Progress session);
+
 std::wstring KillEventName(std::uint32_t process_id);  // for tests
 // The log of a module, next to the DLL: logs\game-<pid>.log
 std::filesystem::path LogPath(const std::filesystem::path& dll, std::uint32_t process_id);

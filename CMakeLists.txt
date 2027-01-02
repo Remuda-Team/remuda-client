@@ -46,7 +46,7 @@ add_library(remuda_game SHARED src/module/dllmain.cpp)
 target_link_libraries(remuda_game PRIVATE remuda_engine)
 remuda_options(remuda_game)
 
-add_library(remuda_launcher STATIC src/launcher/launcher.cpp)
+add_library(remuda_launcher STATIC src/launcher/json_lines.cpp src/launcher/launcher.cpp)
 target_link_libraries(remuda_launcher PUBLIC remuda_engine shell32 user32)
 remuda_options(remuda_launcher)
 
@@ -75,6 +75,7 @@ add_executable(remuda-tests
   tests/game_link_test.cpp
   tests/hook_set_test.cpp
   tests/hook_sites_test.cpp
+  tests/json_lines_test.cpp
   tests/launcher_test.cpp
   tests/loading_guard_test.cpp
   tests/module_test.cpp
@@ -86,7 +87,7 @@ target_link_libraries(remuda-tests PRIVATE remuda_launcher doctest::doctest)
 remuda_options(remuda-tests)
 add_dependencies(remuda-tests dummy_game false_module remuda_game)
 # Each test file is its own test, so that they can run at the same time.
-foreach(suite build_id crash_log game_link hook_set hook_sites launcher loading_guard module script_rules session_bridge session_start world_start)
+foreach(suite build_id crash_log game_link hook_set hook_sites json_lines launcher loading_guard module script_rules session_bridge session_start world_start)
   add_test(NAME ${suite} COMMAND remuda-tests "--source-file=*${suite}_test.cpp")
 endforeach()
 

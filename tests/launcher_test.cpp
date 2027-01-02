@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "module/module.h"
+#include "module/module_state.h"
 #include "temp_dir.h"
 
 using namespace remuda;
@@ -240,4 +241,53 @@ TEST_CASE("a module that does not answer gives a warning about saves") {
   game.options.ready_timeout = 300ms;
   CHECK(game.Start() == kNotLoaded);
   CHECK(game.Said("Restart the game before you save."));
+}
+
+TEST_CASE("the launcher reports each stage until the player is in the world") {
+  Game game;
+  std::vector<LaunchStage> stages;
+  game.options.start.world = true;
+  const auto id = game.Run();
+  // The test plays the part of the game, after the module is ready.
+  game.options.on_stage = [&](LaunchStage stage) { stages.push_back(stage); };
+  ExitCode expected = kLoaded;
+  std::vector<LaunchStage> end;
+  StartStage last = StartStage::None;
+  SUBCASE("success") {
+    last = StartStage::InWorld;
+    end = {LaunchStage::InWorld};
+  }
+  SUBCASE("failure") {
+    last = StartStage::Failed;
+    expected = kStartFailed;
+  }
+  std::thread play([&] {
+    for (int i = 0; i < 100 && ReadModuleState(id).status != ModuleStatus::Running; ++i) std::this_thread::sleep_for(100ms);
+    ModuleState* state = CreateModuleState(id);
+    for (const StartStage stage : {StartStage::Intro, StartStage::World, StartStage::Session, last}) {
+      std::this_thread::sleep_for(400ms);
+      if (state) state->stage = stage;
+    }
+  });
+  CHECK(game.Start() == expected);
+  play.join();
+  std::vector<LaunchStage> all{LaunchStage::Game, LaunchStage::Module, LaunchStage::Intro, LaunchStage::World, LaunchStage::Session};
+  all.insert(all.end(), end.begin(), end.end());
+  CHECK((stages == all));
+}
+
+TEST_CASE("the launcher stops to wait when the game closes or the world never starts") {
+  Game game;
+  game.options.start.world = true;
+  game.options.on_stage = [](LaunchStage) {};
+  SUBCASE("closed") {
+    game.Run(L"--exit-after-ms 2500");
+    CHECK(game.Start() == kGameClosed);
+  }
+  SUBCASE("never") {
+    game.Run();
+    game.options.world_timeout = 300ms;
+    CHECK(game.Start() == kStartFailed);
+    CHECK(game.Said("too long"));
+  }
 }

@@ -1,10 +1,12 @@
-// remuda-launch.exe [--world] [--session] [--test-kill] [--wait-only] [--stop]
+// remuda-launch.exe [--json] [--world] [--session] [--test-kill] [--wait-only] [--stop]
 #include <windows.h>
 #include <shellapi.h>
 
 #include <iostream>
+#include <sstream>
 #include <string_view>
 
+#include "launcher/json_lines.h"
 #include "launcher/launcher.h"
 
 namespace {
@@ -23,11 +25,13 @@ int Run(int argc, wchar_t** argv) {
   remuda::LauncherOptions options;
   options.dll = OwnFolder() / "remuda_game.dll";
   options.start_game = StartThroughSteam;
-  bool stop = false;
+  bool stop = false, json = false;
   for (int i = 1; i < argc; ++i) {
     const std::wstring_view argument = argv[i];
     if (argument == L"--wait-only") {
       options.start_game = nullptr;
+    } else if (argument == L"--json") {
+      json = true;
     } else if (argument == L"--world") {
       options.start.world = true;
     } else if (argument == L"--session") {
@@ -37,9 +41,17 @@ int Run(int argc, wchar_t** argv) {
     } else if (argument == L"--stop") {
       stop = true;
     } else {
-      std::cout << "Usage: remuda-launch.exe [--world] [--session] [--wait-only] [--stop]\n";
+      std::cout << "Usage: remuda-launch.exe [--json] [--world] [--session] [--wait-only] [--stop]\n";
       return remuda::kUsage;
     }
+  }
+  if (json) {
+    // For the launcher window: one line of JSON for each stage, and one for the result.
+    options.on_stage = [](remuda::LaunchStage stage) { std::cout << remuda::StageLine(Name(stage)) << std::flush; };
+    std::ostringstream text;
+    const remuda::ExitCode code = stop ? remuda::StopModule(options, text) : remuda::Launch(options, text);
+    std::cout << remuda::ResultLine(code, text.str()) << std::flush;
+    return code;
   }
   if (stop) return remuda::StopModule(options, std::cout);
   std::cout << "Remuda waits for the game.\n" << std::flush;

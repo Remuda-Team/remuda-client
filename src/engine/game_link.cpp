@@ -179,6 +179,8 @@ void GameLink::OnFrame(std::chrono::milliseconds now) {
                : std::format("world step={} t={} front={}", Name(after), now.count(), InFront() ? 1 : 0));
 }
 
+WorldStart::Step GameLink::Step() { return g_start.Current(); }
+
 bool GameLink::WorldReady() { return g_hooks && g_start.Current() == WorldStart::Step::Done && Read<std::int32_t>(g_image + g_data.state) != kLoading; }
 
 void GameLink::KillPlayer() {
