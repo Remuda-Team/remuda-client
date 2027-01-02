@@ -118,6 +118,17 @@ ExitCode ReportModule(HANDLE process, std::uint32_t process_id, const LauncherOp
   return kNotLoaded;
 }
 
+std::string_view ProblemText(StartProblem problem) {
+  switch (problem) {
+    case StartProblem::ServerNoAnswer: return "The server did not answer. Close the game and try again.";
+    case StartProblem::ServerFull: return "The server is full. Close the game and try again later.";
+    case StartProblem::ServerVersion: return "The server uses another version of Remuda. Close the game and update Remuda.";
+    case StartProblem::ServerName: return "Another player on the server uses this name. Close the game and select another name.";
+    case StartProblem::ServerLost: return "The connection to the server ended. Close the game and try again.";
+    default: return "The world did not start. Close the game and try again.";
+  }
+}
+
 // Follows the start until the player is in the world.
 ExitCode FollowStart(HANDLE process, std::uint32_t process_id, const LauncherOptions& options, std::ostream& out) {
   const auto end = Clock::now() + options.world_timeout;
@@ -133,7 +144,7 @@ ExitCode FollowStart(HANDLE process, std::uint32_t process_id, const LauncherOpt
       case StartStage::World: options.on_stage(LaunchStage::World); break;
       case StartStage::Session: options.on_stage(LaunchStage::Session); break;
       case StartStage::InWorld: options.on_stage(LaunchStage::InWorld); return kLoaded;
-      case StartStage::Failed: return Say(out, kStartFailed, "The world did not start. Close the game and try again.");
+      case StartStage::Failed: return Say(out, kStartFailed, ProblemText(report.problem));
     }
   }
   return Say(out, kStartFailed, "The world took too long to start. Close the game and try again.");
@@ -142,6 +153,7 @@ ExitCode FollowStart(HANDLE process, std::uint32_t process_id, const LauncherOpt
 
 const char* Name(LaunchStage stage) {
   switch (stage) {
+    case LaunchStage::Server: return "server";
     case LaunchStage::Game: return "game";
     case LaunchStage::Module: return "module";
     case LaunchStage::Intro: return "intro";
@@ -231,6 +243,14 @@ ExitCode Launch(const LauncherOptions& options, std::ostream& out) {
   const auto stage = [&](LaunchStage next) {
     if (options.on_stage) options.on_stage(next);
   };
+  StartOptions start_options = options.start;
+  if (!options.server.empty()) {
+    stage(LaunchStage::Server);
+    const ServerAnswer answer = AskServer(options.server);
+    if (!answer.problem.empty()) return Say(out, kNoServer, answer.problem);
+    if (options.on_server) options.on_server(answer);
+    start_options.server = answer.address;
+  }
   stage(LaunchStage::Game);
   auto ids = FindProcesses(options.exe_name);
   if (ids.empty()) {
@@ -264,7 +284,7 @@ ExitCode Launch(const LauncherOptions& options, std::ostream& out) {
   }
   stage(LaunchStage::Module);
   // The module reads the options while it starts. They exist until this function ends.
-  const StartOptionsWriter start(id, options.start);
+  const StartOptionsWriter start(id, start_options);
   if (!start.Ok()) return Say(out, kNotLoaded, "Remuda could not load. Windows refused shared memory.");
   switch (LoadModule(id, options.dll)) {
     case LoadResult::AccessDenied: return AccessDenied(out);

@@ -22,7 +22,8 @@ constexpr const char* kRegion = "$/content/frontier/cholla_springs/chollasprings
 constexpr const char* kTown = "$/content/frontier/cholla_springs/armadillo/armadillo";
 constexpr const char* kPeople = "$/content/init/pop/arm_population";
 // The open street in Armadillo.
-constexpr float kSpawn[3] = {-2147.0f, 16.8f, 2603.4f};
+constexpr std::array<float, 3> kArmadillo{-2147.0f, 16.8f, 2603.4f};
+std::array<float, 3> g_spawn = kArmadillo;
 
 using StartScript = std::uint32_t* (*)(std::uint32_t* id, const char* name, const void* arguments, std::uint32_t bytes);
 
@@ -108,7 +109,7 @@ class RealGame : public GameActions {
   void PlacePlayer() override {
     CallNative(At(kReleasePlace));
     CallNative(At(kCutsceneMode), 0);
-    CallNative(At(kTeleport), Player(), static_cast<const void*>(kSpawn), 1, 1, 1);
+    CallNative(At(kTeleport), Player(), static_cast<const void*>(g_spawn.data()), 1, 1, 1);
   }
   void ShowWorld() override { CallNative(At(kFadeIn), 1.0f, 0); }
 
@@ -128,6 +129,7 @@ bool GameLink::Install(std::uint8_t* image, std::span<const HookSite> sites, con
   g_start = {};
   g_region_id = 0;
   g_mission_asked = false;
+  g_spawn = kArmadillo;
   g_logged = 0;
   void* unused[5]{};
   const std::array requests{
@@ -178,6 +180,8 @@ void GameLink::OnFrame(std::chrono::milliseconds now) {
                ? std::format("world failed in={} state={} t={}", Name(g_start.FailedIn()), view.state, now.count())
                : std::format("world step={} t={} front={}", Name(after), now.count(), InFront() ? 1 : 0));
 }
+
+void GameLink::SetSpawn(float x, float y, float z) { g_spawn = {x, y, z}; }
 
 WorldStart::Step GameLink::Step() { return g_start.Current(); }
 

@@ -1,5 +1,8 @@
 #include "module/module.h"
 
+#include "false_server.h"
+#include "module/start_options.h"
+
 #include <doctest/doctest.h>
 #include <windows.h>
 
@@ -326,4 +329,46 @@ TEST_CASE("the stage follows the world and then the session, and stays at the en
   CHECK((next(Step::Failed, Progress::Waiting) == StartStage::Failed));
   // A later load, for example after a death, does not start the loading screen again.
   CHECK((NextStage(StartStage::InWorld, Step::WaitPlayer, true, Progress::Ready) == StartStage::InWorld));
+}
+
+TEST_CASE("the world starts only after the server accepts the player") {
+  static constexpr GameData kWorld{0x1a00, 0x1a08, 0x1a10, 0x1a18, 0x1a20};
+  FakeGame game;
+  game.config.world = &kWorld;
+  game.config.server = "127.0.0.1:30996";
+  game.config.player_name = "John";
+  // The title is ready, so that the start begins in the first permitted frame.
+  const std::int32_t playing = 3;
+  std::uint8_t object[0x1000]{};
+  const std::uint8_t* pointer = object;
+  std::memcpy(game.code.Base() + kWorld.state, &playing, sizeof playing);
+  for (const auto offset : {kWorld.title, kWorld.menu, kWorld.hud}) std::memcpy(game.code.Base() + offset, &pointer, sizeof pointer);
+  net::Bytes reply;
+  bool accepted = false;
+  SUBCASE("accepted") {
+    reply = net::Encode(net::Welcome{.player = 1, .session = 1});
+    accepted = true;
+  }
+  SUBCASE("refused") { reply = net::Encode(net::Refused{net::Reason::NameInUse}); }
+  FalseServer server(30996, [&](const net::Message&) { return reply; });
+  game.Start();
+  const auto id = game.config.process_id;
+  for (int i = 0; i < 500 && ReadModuleState(id).stage <= StartStage::Intro; ++i) {
+    game.code.Call(kPreUpdate);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  CHECK((ReadModuleState(id).stage == (accepted ? StartStage::World : StartStage::Failed)));
+  CHECK((ReadModuleState(id).problem == (accepted ? StartProblem::None : StartProblem::ServerName)));
+  CHECK(game.code.Calls(kResetGame) == (accepted ? 1 : 0));
+}
+
+TEST_CASE("the start options arrive complete, and text that is too long is refused") {
+  const StartOptions options{.world = true, .session = true, .test_kill = false, .server = "192.168.1.20:30120", .player_name = "J\xC3\xBCrgen"};
+  {
+    const StartOptionsWriter writer(77'001, options);
+    REQUIRE(writer.Ok());
+    CHECK((ReadStartOptions(77'001) == options));
+  }
+  CHECK((ReadStartOptions(77'001) == StartOptions{}));
+  CHECK_FALSE(StartOptionsWriter(77'001, {.player_name = std::string(64, 'a')}).Ok());
 }

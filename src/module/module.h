@@ -29,6 +29,7 @@ struct ModuleConfig {
   const GameData* world = nullptr;               // set: start directly in the open world
   const SessionData* session = nullptr;          // set: host a session in that world
   bool test_kill = false;                        // for tests: an event kills the player
+  std::string server, player_name;               // not empty: join this server before the world starts
 };
 
 enum class ModuleResult { Refused, Stopped, HookChanged };

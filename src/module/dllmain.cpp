@@ -32,6 +32,8 @@ DWORD WINAPI Work(void* self) {
   if (options.world) config.world = &remuda::RealGameData();
   if (options.session) config.session = &remuda::kRealSessionData;
   config.test_kill = options.test_kill;
+  config.server = options.server;
+  config.player_name = options.player_name;
   remuda::RunModule(config);
   remuda::WatchSaveGuard(config, [] {
     MessageBoxW(nullptr, L"Remuda cannot protect your saves any more.\n\nClose the game now. Do not save.", L"Remuda",

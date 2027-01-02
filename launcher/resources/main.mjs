@@ -1,8 +1,8 @@
-import { STAGES, addRecent, begin, ended, lineReader, next, parseAddress, readRecent } from "./launch.mjs";
+import { STAGES, addRecent, begin, ended, lineReader, next, parseAddress, parseName, readRecent } from "./launch.mjs";
 
 const $ = (id) => document.getElementById(id);
 const app = window.Neutralino;
-const RECENT = "recentServers";
+const RECENT = "recentServers", PLAYER = "playerName";
 let recent = [];
 let now = null;
 
@@ -26,7 +26,7 @@ function drawRecent() {
 }
 
 function drawLoading() {
-  $("server").textContent = now.address;
+  $("server").textContent = now.name || now.address;
   $("stage").textContent = now.state === "failed" ? "Remuda did not connect" : STAGES[now.step][1];
   $("reason").textContent = now.reason;
   $("back").hidden = now.state === "running";
@@ -47,6 +47,13 @@ function update(state) {
 
 async function connect(address) {
   if (now?.state === "running") return;
+  const player = parseName($("player").value);
+  $("player").setAttribute("aria-invalid", String(!player));
+  if (!player) {
+    $("error").textContent = "Type a player name with 1 to 32 characters.";
+    return $("player").focus();
+  }
+  app.storage.setData(PLAYER, player).catch(() => {});
   recent = addRecent(recent, address);
   drawRecent();
   app.storage.setData(RECENT, JSON.stringify(recent)).catch(() => {});
@@ -69,8 +76,10 @@ async function connect(address) {
   await app.events.on("spawnedProcess", listener);
   try {
     // parseAddress permits only letters, digits, dots, hyphens and one colon.
-    const program = await app.os.spawnProcess(`"${window.NL_PATH}/remuda-launch.exe" --json --server ${address}`);
+    const program = await app.os.spawnProcess(`"${window.NL_PATH}/remuda-launch.exe" --json --server ${address} --name-from-input`);
     id = program.id;
+    // Neutralinojs 6.11 cannot start a program with extra environment values on Windows, so the name goes to the input.
+    await app.os.updateSpawnedProcess(id, "stdIn", `${player}\n`);
     early.splice(0).forEach((detail) => onEvent({ detail }));
   } catch {
     app.events.off("spawnedProcess", listener);
@@ -96,4 +105,5 @@ app.events.on("windowClose", () => app.app.exit());
 recent = readRecent(await app.storage.getData(RECENT).catch(() => "[]"));
 drawRecent();
 $("address").value = recent[0] ?? "";
-$("address").focus();
+$("player").value = await app.storage.getData(PLAYER).catch(() => "");
+$($("player").value ? "address" : "player").focus();

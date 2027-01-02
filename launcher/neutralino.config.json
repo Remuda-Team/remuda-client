@@ -10,8 +10,17 @@
   "enableNativeAPI": true,
   "tokenSecurity": "one-time",
   "exportAuthInfo": false,
-  "logging": { "enabled": true, "writeToLogFile": false },
-  "nativeAllowList": ["app.exit", "os.spawnProcess", "storage.getData", "storage.setData"],
+  "logging": {
+    "enabled": true,
+    "writeToLogFile": false
+  },
+  "nativeAllowList": [
+    "app.exit",
+    "os.spawnProcess",
+    "os.updateSpawnedProcess",
+    "storage.getData",
+    "storage.setData"
+  ],
   "modes": {
     "window": {
       "title": "Remuda",
@@ -24,5 +33,11 @@
       "exitProcessOnClose": true
     }
   },
-  "cli": { "binaryName": "remuda", "resourcesPath": "/resources/", "clientLibrary": "/resources/neutralino.js", "binaryVersion": "6.11.0" }
+  "cli": {
+    "binaryName": "remuda",
+    "resourcesPath": "/resources/",
+    "clientLibrary": "/resources/neutralino.js",
+    "binaryVersion": "6.11.0",
+    "clientVersion": "6.11.0"
+  }
 }

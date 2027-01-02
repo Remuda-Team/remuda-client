@@ -1,0 +1,12 @@
+node_modules/
+bin/
+dist/
+.tmp/
+.storage/
+resources/neutralino.js
+resources/neutralino.d.ts
+neutralinojs.log
+# Copies of our own programs for a test, and their logs
+*.exe
+*.dll
+logs/

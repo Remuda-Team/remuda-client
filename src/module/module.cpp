@@ -13,6 +13,7 @@
 #include "engine/log.h"
 #include "engine/save_guard.h"
 #include "module/module_state.h"
+#include "net/server_link.h"
 #include "session/session_link.h"
 
 namespace remuda {
@@ -24,6 +25,41 @@ std::chrono::steady_clock::time_point g_begin;
 HANDLE g_kill = nullptr;
 bool g_with_session = false;
 std::atomic<ModuleState*> g_state{nullptr};
+std::unique_ptr<ServerLink> g_server;  // changes only while no frame can use it
+bool g_server_joined = false;
+
+StartProblem ProblemOf(ServerLink::Status status) {
+  switch (status) {
+    case ServerLink::Status::Connecting:
+    case ServerLink::Status::Joined: return StartProblem::None;
+    case ServerLink::Status::Full: return StartProblem::ServerFull;
+    case ServerLink::Status::OtherVersion: return StartProblem::ServerVersion;
+    case ServerLink::Status::NameInUse: return StartProblem::ServerName;
+    case ServerLink::Status::NoAnswer: return StartProblem::ServerNoAnswer;
+    case ServerLink::Status::Lost: return StartProblem::ServerLost;
+  }
+  return StartProblem::None;
+}
+
+void Fail(StartProblem problem) {
+  ModuleState* state = g_state;
+  if (!state || state->stage == StartStage::InWorld || state->stage == StartStage::Failed) return;
+  state->problem = problem;  // first, because the launcher reads it after the stage
+  state->stage = StartStage::Failed;
+}
+
+// True when the world can start. Without an answer from the server, the game stays on its title.
+bool ServerPermits() {
+  if (!g_server || g_server_joined) return true;
+  const ServerLink::View view = g_server->Current();
+  if (view.status == ServerLink::Status::Joined) {
+    const net::Place& place = view.welcome.spawn;
+    GameLink::SetSpawn(place.x, place.y, place.z);
+    return g_server_joined = true;
+  }
+  if (const StartProblem problem = ProblemOf(view.status); problem != StartProblem::None) Fail(problem);
+  return false;
+}
 
 std::uint64_t (*g_original_pre_update)(void*) = nullptr;
 std::uint64_t (*g_original_send_packet)(void*, void*, void*, std::int32_t) = nullptr;
@@ -33,14 +69,21 @@ std::uint64_t PreUpdate(void* self) {
   ++g_pre_update;
   if (!g_world) return g_original_pre_update(self);
   const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_begin);
-  GameLink::OnFrame(now);
+  const bool permitted = ServerPermits();
+  if (permitted) GameLink::OnFrame(now);
   if (g_kill && WaitForSingleObject(g_kill, 0) == WAIT_OBJECT_0) GameLink::KillPlayer();
   SessionLink::BeforeUpdate(now, GameLink::WorldReady());
   const std::uint64_t result = g_original_pre_update(self);
   SessionLink::AfterUpdate();
   if (ModuleState* state = g_state) {
     const auto session = g_with_session ? SessionLink::Current() : SessionLink::Progress::Ready;
-    state->stage = NextStage(state->stage, GameLink::Step(), g_with_session, session);
+    const StartStage next = NextStage(state->stage, GameLink::Step(), g_with_session, session);
+    if (next == StartStage::Failed) {
+      Fail(StartProblem::World);
+    } else {
+      state->stage = next;
+    }
+    if (g_server) g_server->SetInWorld(next == StartStage::InWorld && GameLink::WorldReady());
   }
   return result;
 }
@@ -107,6 +150,10 @@ ModuleStatus StartHooks(const ModuleConfig& config, const std::shared_ptr<Log>& 
   // For the tests of the direct start. The log stays on this computer.
   if (config.world) CrashLog::Install(config.image, config.image_size, [log](std::string_view text) { log->Line(text); });
   g_with_session = config.session != nullptr;
+  g_server_joined = false;
+  if (config.world && !config.server.empty()) {
+    g_server = std::make_unique<ServerLink>(config.server, config.player_name, [log](std::string_view text) { log->Line(text); });
+  }
   g_world = config.world != nullptr;
   return ModuleStatus::Running;
 }
@@ -142,7 +189,10 @@ ModuleResult RunModule(const ModuleConfig& config) {
   // Never closed: a later launcher must see that the start is complete.
   const HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, ReadyEventName(config.process_id).c_str());
   ModuleState* state = CreateModuleState(config.process_id);
-  if (state) state->stage = StartStage::None;
+  if (state) {
+    state->stage = StartStage::None;
+    state->problem = StartProblem::None;
+  }
   g_state = state;
   const Event stop(StopEventName(config.process_id));
   const auto log = std::make_shared<Log>(config.log);
@@ -185,6 +235,9 @@ ModuleResult RunModule(const ModuleConfig& config) {
   counters.Remove();
   g_world = false;
   GameLink::Remove();
+  // A frame that began before the stop can still use the connection. It needs much less than this time.
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  g_server.reset();
   CrashLog::Remove();
   const bool guarded = SaveGuard::Intact();
   log->Line(guarded ? "stop removed=1 saves=guarded" : "stop removed=1 saves=NOT_GUARDED");

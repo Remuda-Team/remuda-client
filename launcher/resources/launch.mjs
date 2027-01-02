@@ -4,6 +4,7 @@ export const DEFAULT_PORT = 30120;
 export const MAX_RECENT = 5;
 
 export const STAGES = [
+  ["server", "Asking the server"],
   ["game", "Starting the game"],
   ["module", "Loading Remuda"],
   ["intro", "Waiting for the intro of the game"],
@@ -24,6 +25,13 @@ export function parseAddress(text) {
   return port >= 1 && port <= 65535 ? `${host}:${port}` : null;
 }
 
+// The launcher program checks the name again, with the same rules as the server.
+export function parseName(text) {
+  const name = text.trim();
+  const bytes = new TextEncoder().encode(name).length;
+  return bytes >= 1 && bytes <= 32 && !/\p{C}/u.test(name) ? name : null;
+}
+
 // The output comes in pieces. Gives the complete lines, and keeps the rest for the next piece.
 export function lineReader(onLine) {
   let rest = "";
@@ -42,7 +50,7 @@ export function lineReader(onLine) {
   };
 }
 
-export const begin = (address) => ({ address, step: 0, reason: "", state: "running" });
+export const begin = (address) => ({ address, step: 0, name: "", reason: "", state: "running" });
 
 // The next state of the loading screen after one line of the launcher program.
 export function next(now, line) {
@@ -51,6 +59,7 @@ export function next(now, line) {
     const step = STAGES.findIndex(([name]) => name === line.stage);
     return step > now.step ? { ...now, step } : now;
   }
+  if (typeof line.server === "string") return { ...now, name: line.server };
   if (Number.isInteger(line.result)) {
     if (line.result === 0) return { ...now, step: STAGES.length - 1, state: "done" };
     return { ...now, state: "failed", reason: typeof line.text === "string" && line.text ? line.text : "Remuda could not start." };

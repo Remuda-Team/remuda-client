@@ -291,3 +291,13 @@ TEST_CASE("the launcher stops to wait when the game closes or the world never st
     CHECK(game.Said("too long"));
   }
 }
+
+TEST_CASE("the game does not start when no server answers") {
+  Game game;
+  bool started = false;
+  game.options.start_game = [&] { return started = true; };
+  game.options.server = "no-such-name.invalid:30120";
+  CHECK(game.Start() == kNoServer);
+  CHECK(game.Said("There is no server with this address"));
+  CHECK_FALSE(started);
+}

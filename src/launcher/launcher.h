@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "engine/build_id.h"
+#include "launcher/server_query.h"
 #include "module/start_options.h"
 
 namespace remuda {
@@ -37,10 +38,11 @@ enum ExitCode : int {
   kGameNotStarted = 8,
   kNothingToStop = 9,
   kStartFailed = 10,
+  kNoServer = 11,
 };
 
 // The steps that the player sees on the loading screen.
-enum class LaunchStage { Game, Module, Intro, World, Session, InWorld };
+enum class LaunchStage { Server, Game, Module, Intro, World, Session, InWorld };
 const char* Name(LaunchStage stage);
 
 struct LauncherOptions {
@@ -48,6 +50,8 @@ struct LauncherOptions {
   std::filesystem::path dll;
   std::function<bool()> start_game;  // empty: only wait for the game
   StartOptions start;                // what the module does in the game
+  std::string server;                // not empty: ask this server first, and then join it
+  std::function<void(const ServerAnswer&)> on_server;
   // Set: Launch calls it for each new stage, and returns only when the player is in the world or the start failed.
   std::function<void(LaunchStage)> on_stage;
   std::function<bool(std::string_view)> is_supported = IsSupportedBuild;

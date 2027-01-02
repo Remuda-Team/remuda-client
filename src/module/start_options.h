@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace remuda {
 
@@ -9,6 +10,9 @@ struct StartOptions {
   bool world = false;      // start directly in the open world, without the menus
   bool session = false;    // host a session in that world. It needs `world`
   bool test_kill = false;  // for tests: the event Local\RemudaKill-<pid> kills the player
+  std::string server;      // the IP address with the port of the Remuda Server. Empty: play without a server
+  std::string player_name;
+  bool operator==(const StartOptions&) const = default;
 };
 
 // For the launcher. The options exist while this object exists.

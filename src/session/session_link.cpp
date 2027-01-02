@@ -71,7 +71,7 @@ bool SessionLink::Install(std::uint8_t* image, std::span<const HookSite> sites, 
 
   auto* parts = new Parts{
       image, report, LoadingGuard(image, data),
-      // There is no Remuda Server yet, so the player always hosts.
+      // The module starts the world only after the Remuda Server accepts the player. Each player still hosts their own session.
       SessionBridge([] { return std::optional<bool>(true); }, report),
       SessionStart(image, data,
                    {[=](void* manager) { start_multiplayer(manager); },

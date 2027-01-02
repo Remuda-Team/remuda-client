@@ -35,6 +35,8 @@ class GameLink {
   // Call it on the thread of the game, one time in each frame.
   static void OnFrame(std::chrono::milliseconds now);
   static WorldStart::Step Step();
+  // Where the player stands after the start and after a death. Call it on the thread of the game.
+  static void SetSpawn(float x, float y, float z);
   // True after the world shows, until the game loads it again.
   static bool WorldReady();
   // For tests. Call it on the thread of the game.

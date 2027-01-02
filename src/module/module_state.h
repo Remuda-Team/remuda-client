@@ -10,11 +10,15 @@ enum class ModuleStatus : std::uint32_t { Starting = 0, Running, RefusedBuild, R
 // How far the start of the world is. The launcher shows it on the loading screen.
 enum class StartStage : std::uint32_t { None = 0, Intro, World, Session, InWorld, Failed };
 
+// Why the start failed.
+enum class StartProblem : std::uint32_t { None = 0, World, ServerNoAnswer, ServerFull, ServerVersion, ServerName, ServerLost };
+
 // What the module tells the launcher. It is in shared memory with the name Local\RemudaState-<pid>.
 struct ModuleState {
   std::atomic<ModuleStatus> status;
   std::atomic<std::uint32_t> saves_guarded;  // 1 while the save guard stops each save
   std::atomic<StartStage> stage;
+  std::atomic<StartProblem> problem;  // correct when the stage is Failed
 };
 static_assert(std::atomic<ModuleStatus>::is_always_lock_free);
 
@@ -27,6 +31,7 @@ struct ModuleReport {
   ModuleStatus status = ModuleStatus::Starting;
   bool saves_guarded = false;
   StartStage stage = StartStage::None;
+  StartProblem problem = StartProblem::None;
 };
 ModuleReport ReadModuleState(std::uint32_t process_id);
 
